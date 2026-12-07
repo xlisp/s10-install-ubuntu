@@ -1,5 +1,5 @@
 [Match]
-Name=usb0
+MACAddress=9a:44:f2:10:20:31
 
 [Network]
 Address=172.16.42.1/24

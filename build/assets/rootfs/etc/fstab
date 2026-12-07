@@ -1,3 +1,2 @@
-PARTLABEL=ubuntu-root  /      ext4  noatime,errors=remount-ro  0 1
-# ESP (mounted read-only for bootctl updates; U-Boot reads it at boot)
-PARTLABEL=esp  /boot/efi  auto  ro,defaults,noauto  0 0
+LABEL=ubuntu-root  /      ext4  noatime,errors=remount-ro  0 1
+LABEL=ubuntu-boot  /boot  ext4  noatime,defaults           0 2

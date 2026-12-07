@@ -1,161 +1,194 @@
 #!/bin/busybox sh
 # ============================================================================
 # rescue init — mainline kernel (7.2) + busybox-static
-# Boots from S-Boot via Android boot image (boot partition), installs Ubuntu:
-#   1. waits for nested partitions of userdata (mainline scans GPT-in-partition)
-#   2. formats esp + ubuntu-root (busybox mke2fs)
-#   3. reads payload blob from the staging region (tail 1GiB of userdata)
-#   4. unpacks rootfs, installs debs via chroot+dpkg, configures boot
-#   5. flashes U-Boot to boot partition, reboots
-# Debug: USB NCM gadget + telnetd on 172.16.42.1
+# Booted by U-Boot directly from /dev/sda28 (cache -> /boot):
+#   1. Starts USB NCM gadget (172.16.42.1) + telnetd for live debugging
+#   2. Waits for /dev/sda28 (cache = /boot) and /dev/sda31 (userdata = /)
+#   3. Mounts /dev/sda28 at /boot and extracts /boot/payload.tar.gz to /tmp
+#   4. Formats /dev/sda31 as ext4 (LABEL=ubuntu-root) using Ubuntu's own mke2fs
+#   5. Unpacks Ubuntu 26.04.1 LTS + 147 debs + kernel modules + overlay
+#   6. Configures users, systemd units, SSH, USB NCM+ACM gadget
+#   7. Removes /boot/initramfs-rescue.gz & /boot/payload.tar.gz, reboots!
 # ============================================================================
 BB=/bin/busybox
-$BB mkdir -p /proc /sys /dev /tmp /mnt /esp /payload
-# bootstrap order matters: devtmpfs+proc must exist BEFORE busybox --install
-# (which reads /proc/self/exe), otherwise no applet symlinks are created and
-# every bare command fails, init exits, kernel panics.
+$BB mkdir -p /proc /sys /dev /tmp /mnt /boot
 $BB mount -t devtmpfs devtmpfs /dev
 $BB mount -t proc proc /proc
 $BB --install -s /bin
 exec </dev/console >/dev/console 2>&1
 mount -t sysfs sys /sys
+mount -t tmpfs -o size=2G tmpfs /tmp
+
 echo "=========================================================="
-echo " S10 Ubuntu rescue (mainline $(uname -r)) — $(date)"
+echo " S10 Native Ubuntu 26.04 Rescue Installer"
+echo " Kernel: $(uname -r) — $(date)"
 echo "=========================================================="
 
-PAYLOAD_SECTORS=@PAYLOAD_SECTORS@
-STAGING_SKIP=28959744      # sector (4096B) offset of the staging region
-BOOTDEV=/dev/sda14
-UD=/dev/sda31
+BOOTPART=/dev/sda28
+ROOTPART=/dev/sda31
 
-# --- USB gadget (NCM) + telnetd for debugging from the Mac ------------------
+# --- USB gadget (NCM) + telnetd for live debugging from Mac -----------------
 setup_gadget() {
-    mount -t configfs configfs /sys/kernel/config 2>/dev/null
+    mount -t configfs configfs /sys/kernel/config 2>/dev/null || true
     G=/sys/kernel/config/usb_gadget/g1
     mkdir -p $G 2>/dev/null || return 1
-    echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+    echo 0x1d6b > $G/idVendor
+    echo 0x0104 > $G/idProduct
     echo 0x0300 > $G/bcdUSB
-    mkdir -p $G/strings/0x409 $G/configs/c.1
-    echo "S10-rescue" > $G/strings/0x409/product
-    echo "rescue"     > $G/configs/c.1/strings/0x409/configuration 2>/dev/null
+    mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409
+    echo "s10-rescue"  > $G/strings/0x409/serialnumber
+    echo "S10-rescue"  > $G/strings/0x409/product
+    echo "S10-Linux"   > $G/strings/0x409/manufacturer
+    echo "rescue"      > $G/configs/c.1/strings/0x409/configuration
     mkdir -p $G/functions/ncm.usb0
+    echo 9a:44:f2:10:20:30 > $G/functions/ncm.usb0/host_addr
+    echo 9a:44:f2:10:20:31 > $G/functions/ncm.usb0/dev_addr
     ln -sf $G/functions/ncm.usb0 $G/configs/c.1/f1
     UDC=$(ls /sys/class/udc 2>/dev/null | head -n1)
     [ -n "$UDC" ] && echo "$UDC" > $G/UDC && return 0
     return 1
 }
+
 if setup_gadget; then
     sleep 2
-    ip link set usb0 up 2>/dev/null || ifconfig usb0 up 2>/dev/null
-    ip addr add 172.16.42.1/24 dev usb0 2>/dev/null || ifconfig usb0 172.16.42.1 netmask 255.255.255.0 2>/dev/null
+    ip link set usb0 up 2>/dev/null || ifconfig usb0 up 2>/dev/null || true
+    ip addr add 172.16.42.1/24 dev usb0 2>/dev/null || ifconfig usb0 172.16.42.1 netmask 255.255.255.0 2>/dev/null || true
     telnetd -b 172.16.42.1:23 -l /bin/sh
-    echo "USB NCM up: 172.16.42.1 — telnet for debug shell"
+    echo "USB NCM ready: 172.16.42.1 (telnet port 23)"
+else
+    echo "WARN: USB gadget failed to bind"
 fi
 
-# --- wait for userdata + nested partitions -----------------------------------
-echo "waiting for $UD..."
-n=0
-while [ ! -b $UD ] && [ $n -lt 30 ]; do sleep 1; n=$((n+1)); done
-[ -b $UD ] || { echo "FATAL: $UD never appeared"; exec /bin/sh; }
+fail() {
+    echo "!!! FATAL: $1"
+    echo "Dropping to rescue shell (telnet 172.16.42.1:23 available)"
+    exec /bin/sh
+}
+
 mknod_from_sysfs() {
     mm=$(cat /sys/class/block/$2/dev 2>/dev/null) || return 1
-    mkdir -p $(dirname $1)
-    [ -e $1 ] || mknod $1 b $(echo $mm | cut -d: -f1) $(echo $mm | cut -d: -f2)
+    [ -e "$1" ] || mknod "$1" b $(echo "$mm" | cut -d: -f1) $(echo "$mm" | cut -d: -f2)
 }
-mknod_from_sysfs $BOOTDEV sda14
-mknod_from_sysfs $UD sda31
-mknod_from_sysfs /dev/sda31p1 sda31p1
-mknod_from_sysfs /dev/sda31p2 sda31p2
-echo "GPT signature check:"
-dd if=$UD bs=1 skip=4096 count=8 2>/dev/null   # expect "EFI PART"
-echo ""
 
-# --- format -------------------------------------------------------------------
-echo "formatting ESP (ext4) and ubuntu-root (ext4)..."
-mke2fs -F -q -t ext4 -b 4096 -L ESP /dev/sda31p1 || { echo "FATAL: mke2fs ESP"; exec /bin/sh; }
-mke2fs -F -q -t ext4 -b 4096 -L ubuntu-root /dev/sda31p2 || { echo "FATAL: mke2fs root"; exec /bin/sh; }
-mount -t ext4 /dev/sda31p2 /mnt || { echo "FATAL: mount root"; exec /bin/sh; }
-mkdir -p /mnt/boot/efi
-mount -t ext4 /dev/sda31p1 /esp || { echo "FATAL: mount ESP"; exec /bin/sh; }
-echo "filesystems ready"
-dmesg > /esp/boot-dmesg.txt 2>/dev/null || true
+# --- 1. Wait for UFS partitions sda28 (/boot) and sda31 (/) -----------------
+echo "[1/7] Waiting for $BOOTPART and $ROOTPART..."
+n=0
+while [ ! -e /sys/class/block/sda31/dev ] && [ $n -lt 30 ]; do
+    sleep 1
+    n=$((n+1))
+done
+[ -e /sys/class/block/sda28/dev ] || fail "sda28 (cache) not found in /sys/class/block"
+[ -e /sys/class/block/sda31/dev ] || fail "sda31 (userdata) not found in /sys/class/block"
+mknod_from_sysfs "$BOOTPART" sda28
+mknod_from_sysfs "$ROOTPART" sda31
 
-# --- payload from staging ------------------------------------------------------
-echo "reading payload from staging region ($PAYLOAD_SECTORS sectors)..."
-dd if=$UD of=/tmp/payload.tar.gz bs=4096 skip=$STAGING_SKIP count=$PAYLOAD_SECTORS 2>/dev/null
-ls -la /tmp/payload.tar.gz
-mkdir -p /payload && cd /payload
-tar xzf /tmp/payload.tar.gz || { echo "FATAL: payload extract"; exec /bin/sh; }
-echo "payload files:"; ls /payload
-rm -f /tmp/payload.tar.gz
+# --- 2. Mount /boot (sda28) and extract payload -----------------------------
+echo "[2/7] Mounting $BOOTPART at /boot..."
+mount -t ext4 "$BOOTPART" /boot || fail "mount $BOOTPART failed"
+dmesg > /boot/rescue-dmesg.txt 2>/dev/null || true
+[ -f /boot/payload.tar.gz ] || fail "/boot/payload.tar.gz missing"
 
-# --- rootfs ---------------------------------------------------------------------
-cd /mnt
-tar xzf /payload/ubuntu-base.tar.gz
-mkdir -p /mnt/tmp/debs /mnt/usr/lib
-cp /payload/debs/*.deb /mnt/tmp/debs/
-tar xzf /payload/modules.tar.gz -C /mnt/usr/lib
-cp -a /payload/overlay/. /mnt/
+echo "[3/7] Extracting /boot/payload.tar.gz to /tmp/payload..."
+mkdir -p /tmp/payload
+tar xzf /boot/payload.tar.gz -C /tmp/payload || fail "extract payload.tar.gz failed"
+ls -la /tmp/payload
+
+# --- 3. Format /dev/sda31 using Ubuntu's own native mke2fs ------------------
+echo "[4/7] Formatting $ROOTPART as ext4 (LABEL=ubuntu-root)..."
+mkdir -p /tmp/ub
+tar xzf /tmp/payload/ubuntu-base.tar.gz -C /tmp/ub || fail "extract ubuntu-base for mke2fs failed"
+mount -o bind /dev /tmp/ub/dev
+chroot /tmp/ub /usr/sbin/mke2fs -F -q -t ext4 -b 4096 -L ubuntu-root "$ROOTPART" \
+    || fail "mke2fs $ROOTPART failed"
+umount /tmp/ub/dev
+rm -rf /tmp/ub
+
+mount -t ext4 "$ROOTPART" /mnt || fail "mount $ROOTPART failed"
+echo "Mounted $ROOTPART at /mnt"
+
+# --- 4. Unpack Ubuntu rootfs, debs, modules, overlay ------------------------
+echo "[5/7] Unpacking Ubuntu 26.04.1 LTS rootfs..."
+tar xzf /tmp/payload/ubuntu-base.tar.gz -C /mnt || fail "extract ubuntu-base to /mnt failed"
+mkdir -p /mnt/tmp/debs /mnt/usr/lib /mnt/boot
+cp /tmp/payload/debs/*.deb /mnt/tmp/debs/
+tar xzf /tmp/payload/modules.tar.gz -C /mnt/usr/lib
+cp -a /tmp/payload/overlay/. /mnt/
+
 CODENAME=$(grep -E "^VERSION_CODENAME=" /mnt/usr/lib/os-release | cut -d= -f2)
+[ -n "$CODENAME" ] || CODENAME=resolute
 sed -i "s/@CODENAME@/$CODENAME/g" /mnt/etc/apt/sources.list.d/ubuntu.sources
-echo "codename: $CODENAME"
+echo "Ubuntu codename: $CODENAME"
 
+# --- 5. Install 147 debs inside chroot --------------------------------------
+echo "[6/7] Installing systemd, udev, openssh-server, sudo, iproute2..."
 mount -t proc proc /mnt/proc
 mount -t sysfs sys /mnt/sys
 mount -o bind /dev /mnt/dev
+mkdir -p /mnt/dev/pts
+mount -t devpts devpts /mnt/dev/pts 2>/dev/null || true
 
 chroot /mnt /bin/sh -c 'PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive dpkg --unpack --force-depends /tmp/debs/*.deb' > /mnt/tmp/dpkg-unpack.log 2>&1
-tail -2 /mnt/tmp/dpkg-unpack.log
+tail -5 /mnt/tmp/dpkg-unpack.log
 chroot /mnt /usr/sbin/ldconfig
-chroot /mnt /bin/sh -c 'PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive dpkg --configure -a' > /mnt/tmp/dpkg-conf.log 2>&1
-tail -2 /mnt/tmp/dpkg-conf.log
+chroot /mnt /bin/sh -c 'PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive dpkg --configure -a' > /mnt/tmp/dpkg-conf1.log 2>&1
+tail -5 /mnt/tmp/dpkg-conf1.log
 chroot /mnt /bin/sh -c 'PATH=/usr/sbin:/usr/bin:/sbin:/bin DEBIAN_FRONTEND=noninteractive dpkg --configure -a' > /mnt/tmp/dpkg-conf2.log 2>&1
-tail -2 /mnt/tmp/dpkg-conf2.log
-echo "init sanity: $(ls -la /mnt/usr/sbin/init 2>/dev/null)"
+tail -5 /mnt/tmp/dpkg-conf2.log
 
+[ -e /mnt/usr/sbin/init ] || [ -e /mnt/sbin/init ] || fail "systemd init missing after dpkg"
+echo "init verified: $(ls -la /mnt/usr/sbin/init /mnt/sbin/init 2>/dev/null)"
+
+# Clean temporary deb cache
+rm -rf /mnt/tmp/debs
+
+# --- 6. Users, passwords, systemd units -------------------------------------
+echo "[7/7] Configuring users & systemd services..."
 chroot /mnt /bin/bash -c '
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 printf "root:ubuntu\n" | chpasswd
 id ubuntu >/dev/null 2>&1 || useradd -m -s /bin/bash -G sudo ubuntu
 printf "ubuntu:ubuntu\n" | chpasswd
+ssh-keygen -A 2>/dev/null || true
 '
+
 R=/mnt
-mkdir -p $R/etc/systemd/system/multi-user.target.wants $R/etc/systemd/system/getty.target.wants
 W=$R/etc/systemd/system/multi-user.target.wants
-ln -sf /etc/systemd/system/usb-gadget.service $W/usb-gadget.service
-ln -sf /etc/systemd/system/firstboot.service  $W/firstboot.service
-ln -sf /usr/lib/systemd/system/systemd-networkd.service $W/systemd-networkd.service
-ln -sf /usr/lib/systemd/system/serial-getty@.service $R/etc/systemd/system/getty.target.wants/serial-getty@ttyGS0.service
-ln -sf /usr/lib/systemd/system/getty@.service $R/etc/systemd/system/getty.target.wants/getty@tty1.service
-ln -sf /dev/null $R/etc/systemd/system/sleep.target
-ln -sf /dev/null $R/etc/systemd/system/suspend.target
-ln -sf /dev/null $R/etc/systemd/system/hibernate.target
+G=$R/etc/systemd/system/getty.target.wants
+S=$R/etc/systemd/system/sockets.target.wants
+mkdir -p "$W" "$G" "$S"
+ln -sf /etc/systemd/system/usb-gadget.service "$W/usb-gadget.service"
+ln -sf /etc/systemd/system/firstboot.service  "$W/firstboot.service"
+ln -sf /usr/lib/systemd/system/systemd-networkd.service "$W/systemd-networkd.service"
+if [ -e "$R/usr/lib/systemd/system/ssh.service" ]; then
+    ln -sf /usr/lib/systemd/system/ssh.service "$W/ssh.service"
+fi
+if [ -e "$R/usr/lib/systemd/system/ssh.socket" ]; then
+    ln -sf /usr/lib/systemd/system/ssh.socket "$S/ssh.socket"
+fi
+ln -sf /usr/lib/systemd/system/serial-getty@.service "$G/serial-getty@ttyGS0.service"
+ln -sf /usr/lib/systemd/system/getty@.service "$G/getty@tty1.service"
+ln -sf /dev/null "$R/etc/systemd/system/sleep.target"
+ln -sf /dev/null "$R/etc/systemd/system/suspend.target"
+ln -sf /dev/null "$R/etc/systemd/system/hibernate.target"
 
-# --- ESP: write the final Ubuntu boot entry, flip default, keep rescue ---------
-mkdir -p /esp/loader/entries
-cat > /esp/loader/entries/ubuntu.conf <<'EOF'
-title Ubuntu 26.04 LTS (S10)
-linux /vmlinuz
-options root=PARTLABEL=ubuntu-root rootwait rw console=tty0 console=ttyGS0,115200n8 loglevel=4
-EOF
-cat > /esp/loader/loader.conf <<'EOF'
-timeout 3
-default ubuntu.conf
-console-mode keep
-editor no
-EOF
-cp /payload/esp/vmlinuz /esp/vmlinuz 2>/dev/null
-sync
-umount /esp
-echo "ESP updated: default entry = ubuntu"
+# --- 7. Remove rescue initramfs & payload from /boot so next boot -> Ubuntu -
+cp /mnt/tmp/dpkg-conf2.log /boot/dpkg-conf2.log 2>/dev/null || true
+rm -f /boot/initramfs-rescue.gz /boot/payload.tar.gz
+ls -la /boot
+[ -f /boot/vmlinuz ] || fail "/boot/vmlinuz missing!"
+[ ! -e /boot/initramfs-rescue.gz ] || fail "failed to remove /boot/initramfs-rescue.gz!"
 
-# --- wrap up ----------------------------------------------------------------------
-umount /mnt/proc /mnt/sys /mnt/dev 2>/dev/null
-umount /mnt
 sync
+umount /mnt/dev/pts 2>/dev/null || true
+umount /mnt/dev /mnt/sys /mnt/proc 2>/dev/null || true
+umount /mnt || fail "umount /mnt failed"
+umount /boot || fail "umount /boot failed"
+sync
+
 echo "=========================================================="
-echo " INSTALL COMPLETE — rebooting into U-Boot -> Ubuntu"
-echo " (telnet debug shell still available for 30s)"
+echo " INSTALL COMPLETE! Rebooting into Ubuntu 26.04 LTS in 5s.."
+echo " Login: ubuntu / ubuntu (or root / ubuntu)"
+echo " SSH:   ssh ubuntu@172.16.42.1 (USB NCM)"
 echo "=========================================================="
-sleep 30
+sleep 5
 reboot -f
