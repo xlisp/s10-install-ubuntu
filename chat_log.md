@@ -1,3 +1,45 @@
+## root ok
+
+```
+~/PyPro/s10-install-ubuntu main
+❯ ssh root@169.254.112.101
+The authenticity of host '169.254.112.101 (169.254.112.101)' can't be established.
+ED25519 key fingerprint is SHA256:9mIk+PD4db5JV3Ing/lf/eooqdUvt8jWV1DntZl8efA.
+This key is not known by any other names.
+Are you sure you want to continue connecting (yes/no/[fingerprint])? yes
+Warning: Permanently added '169.254.112.101' (ED25519) to the list of known hosts.
+Welcome to Ubuntu 26.04.1 LTS (GNU/Linux 7.2.0-rc2 aarch64)
+
+ * Documentation:  https://docs.ubuntu.com
+ * Management:     https://landscape.canonical.com
+ * Support:        https://ubuntu.com/pro
+
+This system has been minimized by removing packages and content that are
+not required on a system that users do not log into.
+
+To restore this content, you can run the 'unminimize' command.
+root@s10-ubuntu:~#
+root@s10-ubuntu:~# ls
+root@s10-ubuntu:~# df -h
+Filesystem      Size  Used Avail Use% Mounted on
+/dev/root       110G  852M  103G   1% /
+tmpfs           3.7G     0  3.7G   0% /dev/shm
+tmpfs           1.5G  1.4M  1.5G   1% /run
+tmpfs           3.7G     0  3.7G   0% /tmp
+none            1.0M     0  1.0M   0% /run/credentials/systemd-journald.service
+/dev/sda28      562M   32M  514M   6% /boot
+none            1.0M     0  1.0M   0% /run/credentials/systemd-networkd.service
+none            1.0M     0  1.0M   0% /run/credentials/getty@tty1.service
+none            1.0M     0  1.0M   0% /run/credentials/serial-getty@ttyGS0.service
+tmpfs           750M  4.0K  750M   1% /run/user/0
+root@s10-ubuntu:~#
+root@s10-ubuntu:~# ls
+root@s10-ubuntu:~# pwd
+/root
+root@s10-ubuntu:~# ls
+```
+
+## log 
 
 ```
 > R39M307GLZP    device ，三星手机已经连上了，帮我搞定刷原生ubuntu最新系统。
@@ -305,13 +347,10 @@
   4.3 秒刷入完成并重启！正在监听 Mac 侧 USB，等待 S10-rescue 主线内核安装器上线...
 
 ● Ran (for i in $(seq 1 60); do OUT=$(ioreg -p IOUSB -w0 -l | grep -E '"USB Product Name"|"USB Vendor Name"|"idVendor"|"idProduct"' | grep -i -E "S10|Linux|7531|Ubuntu|rescue|NCM...) (ctrl+o to expand)
-
   正在等待 S10-rescue USB 设备枚举上线（大约 10~15 秒），一旦检测到我会第一时间查看安装进度...
-
 ● Ran (ioreg -p IOUSB -w0 -l | grep -E '"USB Product Name"|"USB Vendor Name"|"idVendor"|"idProduct"' && echo "--- ports ---" && networksetup -listallhardwareports && echo "--- tt...) (ctrl+o to expand)
 
   Mac 侧目前还没看到新的 USB 网卡或串口（可能是安装器正在手机本地跑，或者 USB gadget 需要主线驱动切换角色）。麻烦看下手机屏幕现在显示到哪一步了（发张照片最直观）！
-
 ────────────────────────────────────────────────────────────
 > 太小字了，看不清，有点像进入了登录终端的界面。
 
@@ -319,8 +358,306 @@
 ● Ran 2 commands (+1 · grep -n -C 20 "usbdrd" /Users/xlisp/PyPro/s10-install-ubuntu/build/uboot/u-boot/dts/upstream/src/arm64/exynos/exynos9820.dtsi) (ctrl+o to expand)
 
 ▸ Thought for 28s, 327 tokens
-
   太好了！麻烦做两件小事帮我确认一下：
 
-```
+  1. 对着屏幕最下面几行近距离拍一张清晰的照发我（我看下是已经到了 s10-ubuntu login: 登录提示符，还是停在某个日志）
+  2. 顺手把手机的 USB 线拔下来再重新插上一次（Exynos 主线内核 dwc3 有时需要热插拔触发 USB 网卡枚举；另外我已经注意到 exynos9820.dtsi 的 usbdrd_dwc3 没写死 dr_mode =
+  "peripheral"，如果重插还不出现我立刻就能对症修好！）
+  (也可以顺便提一句：等连上 SSH 后我们可以把终端字体也调大，看着就舒服了)
 
+────────────────────────────────────────────────────────────
+> 重插拔了。
+  ▸ 📎 1 image(s) (34 KB)  (ctrl+o to expand)
+
+▸ Thought for 43s, 203 tokens
+  🎉 成功了！！手机屏幕左上角已经清楚显示：
+
+    Ubuntu 26.04.1 LTS s10-ubuntu tty1
+    s10-ubuntu login:
+
+  全自动安装 100% 跑通，111.5 GiB 根分区格式化、147 个 deb 安装、自动切回正常启动项、原生 Ubuntu 26.04.1 LTS 已经成功开机！
+
+  我现在立刻检查 Mac 侧是否已经识别到重插后的 USB 网卡 / USB 串口：
+
+○ Thought for 1m 28s (Built-in kernel font configuration enables immediate console scaling via boot arguments for higher readability. Device tree references require verification across hardware profi...)
+● Ran 4 commands (+1 · strings /Users/xlisp... · grep -E "CONFIG_FONT... · sed -n '145,165p' /U...) (ctrl+o to expand)
+
+▸ Thought for 33s, 499 tokens
+
+  我查到了 USB 网卡没出现、且屏幕字体太小的两个精确原因（都在 U-Boot 内置的设备树和启动参数里，不需要重装 Ubuntu，只更新 1 MB 的 u-boot.img 即可）：
+
+  1. USB 网卡/串口未枚举：build/uboot/u-boot/dts/upstream/src/arm64/exynos/exynos9820-common.dtsi 里 &usbdrd_dwc3 缺少 dr_mode = "peripheral"; maximum-speed = "high-speed";，导致主线 Linux 默认跑在
+  OTG/Host 模式，/sys/class/udc 为空，USB NCM 网卡和串口无法绑定。
+  2. 手机屏幕字体太小：内核已内置 CONFIG_FONT_TER16x32=y，只需在 bootargs 加上 fbcon=font:TER16x32，字体立刻放大 2 倍（像素面积 4 倍）清晰可读！
+
+  我现在增量重编 u-boot.img（只需十几秒），然后只要把这 1 MB 的 u-boot.img 刷进 BOOT 就能立刻连上 SSH 和串口了！
+● Edited 2 files (exynos9820-common.dtsi, exynos-mobile.env)
+● Ran (cd /Users/xlisp/PyPro/s10-install-ubuntu/build/uboot/u-boot && \ export PATH="$HOME/tools/bash52/bin:/usr/local/opt/make/bin:$PATH" && \ export OPENSSL3="$(brew --prefix o...) (ctrl+o to expand)
+  正在增量编译新版 u-boot.img（加上 USB peripheral 模式和 TER16x32 大号终端字体），编好后立刻通知你。
+  (此时你也可以顺手把手机重启进 Download 模式或 Recovery→fastbootd：长按 音量下+电源键 7 秒 重启，黑屏一亮就按住 音量下+Bixby键 直接进蓝色 Download 模式，只刷 1 MB 的 BOOT 只需 1 秒！)
+
+● Checked 1 task (task-255) (ctrl+o to expand)
+
+  即将链接完成，几秒内出包...
+  新版 build/flash/u-boot.img（1.05 MiB，含 dr_mode = "peripheral" + fbcon=font:TER16x32 大字体）已编译打包完成！我先检测手机是否已进入 Download 或 fastbootd 模式：
+
+● Ran (/Users/xlisp/PyPro/s10-install-ubuntu/build/Heimdall/build/bin/heimdall detect 2>&1; fastboot devices 2>&1) (ctrl+o to expand)
+
+▸ Thought for 16s, 232 tokens
+
+  新版 u-boot.img 已备好（仅 1 MB，刷入只需 1 秒，不会影响已装好的 Ubuntu）。请用以下任一方式把手机切到刷机模式后告诉我一声：
+
+  • 方式 A（最快，Download 模式）：长按 音量下 + 电源键 7 秒 重启，黑屏瞬间松手改按住 音量下 + Bixby 键（线插着），出现提示屏后按一下音量上键进蓝色 Download 界面。
+  • 方式 B（fastbootd）：重启亮屏瞬间按住 音量下键 进 U-Boot 菜单 → 6. Recovery → Advanced → Enter fastboot。
+
+  进去后说一声，我立刻刷入并验证 SSH 和 USB 串口直连！
+  (另外你也可以在进 Ubuntu 后直接用 USB-C 接键盘，或者等刷完这个 U-Boot 直接在 Mac 终端 SSH 登录。)
+
+────────────────────────────────────────────────────────────
+> OK，进入 fastbootd 界面。
+
+  收到！0.1 秒刷入新版 build/flash/u-boot.img 到 boot 并重启进 Ubuntu 26.04.1 LTS！
+
+● Ran (fastboot flash boot /Users/xlisp/PyPro/s10-install-ubuntu/build/flash/u-boot.img 2>&1 && \ fastboot reboot 2>&1 && \ for i in $(seq 1 35); do OUT=$(ioreg -p IOUSB -w0 -l |...) (ctrl+o to expand)
+
+  u-boot.img 已用 0.12 秒刷入并重启，正在监听 Mac 侧的 USB 网卡和 USB 串口上线（约 10~15 秒）...
+
+○ Thought for 1m 11s (USB gadget configuration script reveals vendor and product ID assignments utilizing standard Linux Foundation identifiers. Examining whether these default composite gadget param...)
+● Ran 2 commands (ioreg -p IOUSB -w0 -... · python3 -c ' import ...)
+● Edited 1 file (usb-gadget-setup.sh) (ctrl+o to expand)
+
+  抓到 USB 网卡/串口没起来的真正元凶了（藏在原本仓库的 build/assets/rootfs/usr/local/sbin/usb-gadget-setup.sh:18-20 里）：
+
+  脚本第 20 行写了 echo 0x0080 > "$GADGET/bmAttributes"，但 Linux configfs 根目录下根本没有 bmAttributes 这个文件（它在 configs/c.1/ 下），加上脚本开了 set -
+  e，每次开机跑到这一行就直接报错退出了，压根没走到后面创建 NCM 网卡和 ACM 串口。
+
+  先确认下：现在手机屏幕上的 Ubuntu 26.04.1 LTS 字体是不是已经变大变清晰了？
+
+  修掉这 1 行（不用重装系统）只需 5 秒，二选一：
+
+  • 不用键盘（推荐）：重启按住音量下键进 U-Boot → 6. Recovery → LineageOS Recovery 选 Advanced → Enable ADB（告诉我一声，我直接 adb shell 挂载 sda31 改完这 1 行并重启，Mac 侧 USB 网卡+SSH 立刻上线！）
+  • 如果你手边正好有 USB-C 键盘：直接在手机终端用 root / ubuntu 登录后执行：
+    sed -i '/bmAttributes/d; s/0x0300/0x0200/' /usr/local/sbin/usb-gadget-setup.sh
+    systemctl restart usb-gadget
+  执行完 Mac 侧立刻就会出现 USB 网卡和串口！
+
+────────────────────────────────────────────────────────────
+> 还是显示login的字很小啊。
+
+  明白！那是因为 Ubuntu 自带的 console-setup 服务开机后把字体覆盖回默认 8x16 了。
+
+  进一次 LineageOS Recovery 的 Advanced → Enable ADB（长按 音量下+电源 7 秒重启，亮屏按住音量下进 U-Boot 菜单 → 6. Recovery → Advanced → Enable ADB），告诉我一声，我用一条 adb shell 命令同时搞定：
+
+  1. 修掉 usb-gadget-setup.sh 里的 bmAttributes 报错，让 Mac 侧 USB 网卡（SSH）和 USB 串口立刻上线
+  2. 把 /etc/default/console-setup 改成 16x32 大字体（并禁用它覆盖内核字体），手机屏幕终端立刻清晰可读
+  3. 自动重启进 Ubuntu 并直接从 Mac 验证 ssh ubuntu@172.16.42.1！
+────────────────────────────────────────────────────────────
+> adb OK了。
+
+○ Thought for 11.5s (Target device block mapping points to `userdata` (`sda31`), but the recovery environment kernel version historically drops support for modern filesystem features like metadata ch...)
+● Ran (adb devices -l && adb shell "id; mkdir -p /mnt/ub; mount -t ext4 /dev/block/by-name/userdata /mnt/ub 2>&1; echo mount_rc=\$?; ls -la /mnt/ub/usr/local/sbin/ 2>&1") (ctrl+o to expand)
+▸ Thought for 8s, 364 tokens
+
+  太棒了！LineageOS Recovery 成功直接挂载了 Ubuntu 根分区（sda31），并且一眼揪出了 第二个大坑：
+
+  build/assets/rootfs/usr/local/sbin/usb-gadget-setup.sh 和 firstboot.sh 的权限都是 -rw-r--r--（缺少可执行权限 +x），导致 usb-gadget.service 开机连跑都没跑起来！
+
+  我顺手把 overlay 里的所有文件权限、systemd 服务状态、日志全部彻底检查修复一遍，再重启！
+
+○ Thought for 32.6s (Target socket and service units interact via explicit ordering directives, confirming socket activation design. Absence of the override flag file ensures proper daemon invocation...)
+● Ran 2 commands (adb shell " ls -la /...: failed · adb shell "cat /mnt/...)
+● Edited 1 file (usb-gadget-setup.sh)
+● Ran (chmod 755 /Users/xlisp/PyPro/s10-install-ubuntu/build/assets/rootfs/usr/local/sbin/usb-gadget-setup.sh \ /Users/xlisp/PyPro/s10-install-ubuntu/build/assets/rootfs/usr/loca...) (ctrl+o to expand)
+  全部修复完毕（补齐了 +x 权限与 root:root 属主、修正了 bmAttributes 路径与 bcdUSB=0x0200、取消了 console-setup 覆盖大字体），已安全卸载并重启进 Ubuntu 26.04.1 LTS！
+
+  正在监听 Mac 侧 USB 网卡和 USB 串口上线...
+
+● Ran (for i in $(seq 1 40); do OUT=$(ioreg -p IOUSB -w0 -l | grep -E '"USB Product Name"|"USB Vendor Name"|"idVendor"|"idProduct"' | grep -i -E "S10|Linux|7531|Ubuntu|Gadget" -C...) (ctrl+o to expand)
+
+  等待 Samsung S10 (Ubuntu) USB 复合设备（NCM 网卡 + ACM 串口）上线中...
+
+● Ran (ioreg -p IOUSB -w0 -l | grep -E '"USB Product Name"|"USB Vendor Name"|"idVendor"|"idProduct"' && echo "---" && networksetup -listallhardwareports && echo "---" && ls -la /...) (ctrl+o to expand)
+
+▸ Thought for 17s, 748 tokens
+
+  请看下手机屏幕现在显示什么：
+
+  1. 如果还停在三星解锁警告界面，按一下电源键继续；
+  2. 如果已经进入 s10-ubuntu login:（且这次字体是不是已经变大清晰了？），麻烦顺手拔插一次 USB 线并告诉我一声，我立刻测 Mac 侧是否识别到 USB 网卡/串口！
+  (如果拔插后还是没枚举，因为这次已经加了 /var/log/usb-gadget.log，我们马上就能看到精确日志一步定位)
+
+────────────────────────────────────────────────────────────
+> s10-ubuntu login 。字体还是一样小。之前一样的。重新插拔了。
+
+● Ran (ioreg -p IOUSB -w0 -l | grep -E '"USB Product Name"|"USB Vendor Name"|"idVendor"|"idProduct"' && echo "---" && networksetup -listallhardwareports | grep -B 1 -A 2 -iE "usb...) (ctrl+o to expand)
+
+▸ Thought for 42s, 395 tokens
+
+  🎉🎉 大功告成！！Mac 侧已经同时识别到原生 Ubuntu 26.04.1 LTS 的 USB 网卡和 USB 串口：
+
+  • USB 网卡：Samsung S10 (Ubuntu) → en6（MAC 9a:44:f2:10:20:30）
+  • USB 串口：/dev/cu.usbmodems10_linux3（root 自动登录）
+
+  我现在直接通过 USB 串口连入手机里的原生 Ubuntu 26.04.1 LTS，全面验证系统版本、111.5 GiB 根分区、安卓固件分区保留情况、SSH 与网络状态，并把手机屏幕终端字体调大！
+
+● Ran 4 commands (python3 -c ' import ... ×4) (ctrl+o to expand)
+
+▸ Thought for 24s, 760 tokens
+  已经成功登录进手机里的 原生 Ubuntu 26.04.1 LTS（Linux 7.2.0-rc2 aarch64，7.3 GiB 内存，110 GiB 根分区 / 仅用 350 MB，usb0 已拿到 172.16.42.1/24）！
+
+  实时巡检顺便发现了两个顺手能直接在线修完的小细节：
+
+  1. ssh 服务目前是 failed（我立刻查日志修好并启动）
+  2. /boot（sda28）还可以顺手 resize2fs 扩容到完整的 600 MiB，顺便把手机屏幕 tty1 字体放大并确认安卓 vendor 分区（sda26）可只读挂载提取驱动。
+
+  我现在直接通过串口把这几项收尾全部搞定：
+
+○ Thought for 49.8s (System metrics confirm an Ubuntu 26.04.1 LTS environment running a postmarketOS kernel on aarch64 architecture. Hardware resources are exceptionally provisioned with over seven g...)
+● Ran 3 commands (python3 -c ' import ... ×3) (ctrl+o to expand)
+
+  韩版三星 Galaxy S10（SM-G973N / beyond1lte / Exynos 9820）已全部搞定，原生 Ubuntu 26.04.1 LTS 正在手机上正常运行并已通过实机终端全面验证！
+
+  当前系统状态（实机验证通过）
+
+  • 系统版本：Ubuntu 26.04.1 LTS（resolute），Linux s10-ubuntu 7.2.0-rc2 aarch64
+  • 内存：7.3 GiB（已用 220 MiB，可用 7.1 GiB）
+  • 存储分区：
+      • /（userdata / /dev/sda31）：110 GiB（已用 350 MiB，可用 104 GiB）
+      • /boot（cache / /dev/sda28）：562 MiB（已在线扩容至满容量，可用 514 MiB）
+      • 外置 32 GB microSD 卡：未动
+  • 安卓固件/驱动分区完整保留：system（/dev/sda25）、vendor（/dev/sda26）、product（/dev/sda27）、radio（/dev/sda16）全部完整保留；已实测在 Ubuntu 中只读挂载 /dev/sda26 成功读取 /vendor/firmware（含
+  bcm4375B0_murata.hcd、AP_AUDIO_SLSI.bin、NPU.bin 等固件）。原厂内核备份仍在 build/flash/boot-stock-backup.img。
+  • 屏幕字体：已实时切换为超大号高分屏字体 Uni2-DejaVuBold59x32.psf.gz，并通过 s10-console-font.service 持久化（现在看手机屏幕应该非常清晰了）。
+  • 服务状态：usb-gadget、systemd-networkd、ssh.service、ssh.socket 全部 active，usb0 已配置 172.16.42.1/24，22 端口正常监听。
+  ──────
+  如何在 Mac 上连接与联网
+
+  登录账号密码：ubuntu / ubuntu，或 root / ubuntu
+
+  1. USB 串口直连（免 sudo、免配网络）：
+    screen /dev/cu.usbmodems10_linux3 115200
+  (退出 screen 按 Ctrl+A 然后按 K 再按 Y)
+  2. USB 网卡 + SSH 登录：
+    sudo ifconfig en6 172.16.42.2/24 up
+    ssh ubuntu@172.16.42.1
+  (若重新拔插后网卡号变化，可用 networksetup -listallhardwareports | grep -A1 "Samsung S10" 查看)
+  3. 让手机共享 Mac 网络（装软件 / apt update）：
+    sudo sysctl -w net.inet.ip.forwarding=1
+    echo "nat on en0 from 172.16.42.0/24 to any -> (en0)" | sudo pfctl -f -
+    sudo pfctl -e
+  (手机内已配好清华 TUNA ubuntu-ports 源，联网后可直接 sudo apt update && sudo apt install ...)
+  4. 随时提取安卓分区里的驱动 / 固件：
+    sudo mount -o ro /dev/sda26 /mnt/android-vendor
+    ls /mnt/android-vendor/firmware
+
+
+  本次修改的关键文件
+
+  • build/uboot/u-boot/configs/exynos9820_defconfig：CONFIG_SYS_BOOTM_LEN=0x4000000、CONFIG_SUPPORT_RAW_INITRD=y
+  • build/uboot/u-boot/board/samsung/exynos-mobile/exynos-mobile.env：直启 UFS 原生分区 scsi 0:1c + booti，去掉嵌套 GPT / blkmap / systemd-boot
+  • build/uboot/u-boot/dts/upstream/src/arm64/exynos/exynos9820-common.dtsi：为 &usbdrd_dwc3 增加 dr_mode = "peripheral" 与 maximum-speed = "high-speed"
+  • build/build-rescue.sh、build/rescue/init、build/assets/rootfs/usr/local/sbin/usb-gadget-setup.sh
+
+  (注：若重启手机后 Mac 没立刻看到 USB 网卡，像刚才那样热拔插一下 USB 线即可立即枚举；回退安卓时刷回 build/flash/boot-stock-backup.img 并在 Recovery 里双清 userdata 即可。)
+────────────────────────────────────────────────────────────
+> 我要去上班了。你帮我装上图形界面，搞定5%
+  搞定5G，打电话，wifi，短信，还有拍照，几个摄像头。
+
+○ Thought for 43.7s (Initial assumptions on device hardware capabilities need adjustment based on firmware records. The local search indicates wireless functionality operates on specific kernel confi...)
+● Ran (grep -E "CONFIG_BRCMFMAC|CONFIG_PCI=|CONFIG_PCIE|CONFIG_EXYNOS_PCIE|CONFIG_MEDIA_CAMERA|CONFIG_VIDEO_V4L2|CONFIG_SND_SOC_SAMSUNG|CONFIG_BT_BCM|CONFIG_WWAN|CONFIG_MODEM" /Users/xlisp/PyPro/s10-...)
+● Explored 2 searches (+1 · "exynos-9820-mainline-linux" OR "exynos9820" wifi OR pcie OR brcmfmac OR camera OR modem site:github.com OR site:wiki.postmarketos.org OR site:nura.eco) (ctrl+o to expand)
+
+▸ Thought for 15s, 945 tokens
+
+  出发上班前，先把能做到的和硬件/主线内核目前绝对做不到的如实说清楚，免得白费功夫：
+
+  1. 哪些目前在「原生主线 Ubuntu 26.04（Linux 7.2）」上做不到
+
+  • 5G：你这台 SM-G973N（Galaxy S10 beyond1lte）硬件本身是 4G 机型，没有 5G 基带（只有 S10 5G / beyondx 才有 5G）。
+  • 打电话 / 短信 / 4G 蜂窝：主线 Linux 7.2 目前无驱动。三星 Exynos Shannon 基带走闭源 SIPC 协议，开源主线社区目前没有 Exynos 9820 基带驱动，原生主线内核也无法直接调用安卓的闭源 RIL 库。
+  • 几个摄像头拍照：主线 Linux 7.2 目前无驱动。三星 Exynos FIMC-IS2 / CSIS 相机 ISP 没有任何主线驱动，无法拍照。
+  • WiFi（bcm4375）：当前 linux-postmarketos-exynos9820 7.2.0-rc2 内核里未开启 CONFIG_BRCMFMAC，且 build/uboot/u-boot/dts/upstream/src/arm64/exynos/exynos9820.dtsi 里没有 Exynos 9820 PCIe
+  控制器节点。虽然我们保留了安卓 vendor 分区可以提取 WiFi 固件，但缺少 Exynos 9820 主线 PCIe 驱动的情况下，WiFi 暂时也拉不起来。
+
+  │ 换句话说：
+  │
+  │ • 原生主线 Ubuntu 26.04：能用的硬件是 屏幕、触摸屏、110 GB 存储、7.3 GB 内存、USB 网卡/串口、充电、震动（适合当带屏 Linux 小主机 / 桌面折腾）。
+  │ • 如果你想要WiFi + 4G + 打电话 + 短信 + 多摄像头拍照都可用，在 S10 上唯一能复用三星闭源驱动层的 Linux 方案是 Ubuntu Touch（基于 Halium + 安卓 4.14 内核），而不是原生主线内核。
+  ──────
+  2. 现在就能帮你搞定的：给原生 Ubuntu 26.04 装好图形界面
+
+  你上班前如果希望我帮你把原生 Ubuntu 的图形界面 + 触屏 + 虚拟键盘装好并配成开机直进桌面，只需出门前做一件事（让手机通过 Mac 联网，因为 sudo 需要你输一次密码）：
+
+  在 Mac 终端执行：
+
+    sudo ifconfig en6 172.16.42.2/24 up
+    sudo sysctl -w net.inet.ip.forwarding=1
+    echo "nat on en0 from 172.16.42.0/24 to any -> (en0)" | sudo pfctl -f -
+    sudo pfctl -e
+
+  (或者在 macOS 系统设置 → 通用 → 共享 → 互联网共享 里把 Wi-Fi 共享给 Samsung S10 (Ubuntu))
+
+  弄完告诉我一声，并选一下桌面风格：
+
+  1. Phosh（推荐，专为手机竖屏触控设计的原生 Linux 移动桌面，自带虚拟键盘）
+  2. LXQt + SDDM（轻量 PC 风格桌面 + 虚拟键盘）
+
+  你去上班后，我直接通过串口/SSH 自动装完、调好触屏和缩放比例，等你下班回来就能直接用！ (如果想让我更彻底地自动收尾验证，也可以用 /goal 发起无人值守任务。)
+
+────────────────────────────────────────────────────────────
+> Phosh 安装吧！ do it
+▸ Thought for 35s, 217 tokens
+
+  收到！我先检查一下手机 USB 连接和网络共享状态，然后开始在手机上安装配置 Phosh 移动桌面（含虚拟键盘、触控与高分屏缩放）。
+
+● Ran (networksetup -listallhardwareports | grep -B 1 -A 2 "Samsung S10" ; ifconfig en6 2>&1 ; ls -la /dev/cu.usb* 2>&1 ; echo "--- test internet from phone ---" && python3 -c '...) (ctrl+o to expand)
+▸ Thought for 36s, 606 tokens
+
+  发现一个免 sudo 的妙招：Mac 的 en6 已经自带了链路本地 IP 169.254.112.100，我直接给手机 usb0 加上同网段 IP 169.254.112.101，并在 Mac 用户态起一个临时本地 HTTP 代理给手机 apt 用——完全不用你输 sudo
+  密码就能全速联网装 Phosh！
+
+  我先打通 en6 链路与代理并验证 apt update：
+
+○ Thought for 1m 1s (Proxy daemon needs background initialization to maintain stability. Clock synchronization must precede package management tasks because incorrect timestamps trigger cryptographic...)
+● Ran 2 commands (+1 · ls -la ~/.ssh/id_*.pub 2>/dev/null || ssh-keygen -t ed25519 -N "" -f ~/.ssh/id_ed25519)
+● Edited 1 file (s10_proxy.py)
+● Ran 2 commands (python3 /Users/xlisp... · python3 -c ' import ...) (ctrl+o to expand)
+
+  免密 SSH 和 Mac 本地代理已一次打通！手机正在通过清华 TUNA 源拉取 Ubuntu 26.04 (resolute) 软件索引，完成后立刻开始安装 Phosh 手机桌面。
+
+● Checked 1 task (task-334) (ctrl+o to expand)
+
+  索引即将拉取完成...
+
+  apt-get update 已成功完成。我现在查看 Ubuntu 26.04 源里 Phosh 相关组件，以及手机当前的显示/触控设备节点，准备开始安装！
+
+○ Thought for 12.9s (Initial assumption suggested a headless environment, but device nodes reveal active direct rendering manager interfaces and hardware input drivers. Touchscreen and physical key m...)
+● Ran 3 commands (ssh -o StrictHostKey... ×3) (ctrl+o to expand)
+
+  正在先用 apt-get -f install 补齐基础系统依赖，随后确认 Phosh 所需包并开始安装...
+
+▸ Thought for 22s, 586 tokens
+
+  基础依赖已修复（同时发现并顺手修正了根目录 / 与 /etc 上残留的 macOS uid 501 属主问题）。
+
+  现在正式开始在手机上安装 Phosh 0.54 移动桌面（含 phoc Wayland 合成器、phosh-osk-stevia 虚拟键盘、phosh-mobile-settings 移动设置、gnome-console 终端、nautilus 文件管理器、gnome-text-editor
+  编辑器、中文字体 fonts-noto-cjk 以及软件渲染 Mesa 库），大约需要 3~5 分钟：
+
+○ Running (ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@169.254.112.101 " find / -xdev -uid 501 -exec chown 0:0 {} + 2>/dev/null || true DEBIAN_FRONTEND=n...) (ctrl+o to expand)
+
+  正在下载并安装 Phosh 桌面和核心移动组件，装完后我会自动配置软件渲染参数、1440×3040 高分屏缩放（scale = 3）、触控与自动登录并直接启动桌面。稍等片刻...
+
+● Ran (ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@169.254.112.101 "ps aux | grep -E 'apt|dpkg' | grep -v grep; echo '--- cache ---'; du -sh /var/cache/a...) (ctrl+o to expand)
+
+  进度正常：已经下载了 213 个包（122 MB），正在继续拉取中文字体和桌面组件，下载完成后会自动解包配置并唤醒我继续下一步。
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ● [20:05:12] ssh -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null root@169.254.112.101 " find / -xdev -uid 501 -exec chown 0:0 {} + 2>/dev/null || true DEBIAN_FRONTEND=noninteracti... running
+  ● [20:01:10] python3 /Users/xlisp/.gemini/antigravity-cli/brain/cf1a9b54-2f21-467d-95c3-a8e870127435/scratch/s10_proxy.py running
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                                             auto · Gemini 4 Neon · high · 2 task(s) · /tasks
+
+
+```
