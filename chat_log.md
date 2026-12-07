@@ -747,5 +747,32 @@ root@s10-ubuntu:~# ls
           • 配好 172.16.42.2/24 可直接 ssh ubuntu@172.16.42.1
           • 或直接串口连 screen /dev/cu.usbmodems10_linux3 115200
 
+========
+
+> 更新这些过程的详细信息到readme吧。wifi，4G那些可以慢慢搞，问题不大。关键怎么突破最开始的反复重启的问题，uboot的问题，也详细写。
+
+▸ Thought for 53s, 554 tokens
+
+  好的，我先检查一下当前仓库的改动文件，然后把从排障突破反复重启、U-Boot 设备树与启动链改造、Heimdall/fastbootd 踩坑、USB 网卡/串口与 SSH 修复，到免 sudo 代理安装配置 Phosh 0.54
+  移动桌面的全部实战细节完整整理进 README.md。
+
+○ Thought for 1m 55s (Repository commit logs confirm successful deployment of the mobile shell environment atop mainline Linux and Ubuntu LTS. Synthesizing these validated milestones into a comprehen...)
+● Ran (cd /Users/xlisp/PyPro/s10-install-ubuntu && git status -s && git -C build/uboot/u-boot status -s)
+● Explored 1 file (.gitignore)
+● Ran 2 commands (+1 · git -C /Users/xlisp/PyPro/s10-install-ubuntu log -n 5 --oneline && git -C /Users/xlisp/PyPro/s10-install-ubuntu/build/uboot/u-boot log -n 5 --oneline)
+● Edited 1 file (README.md)
+● Ran (wc -l /Users/xlisp/PyPro/s10-install-ubuntu/README.md && git -C /Users/xlisp/PyPro/s10-install-ubuntu status -s) (ctrl+o to expand)
+
+  已将全套排障与安装细节完整更新到 README.md，重点补充了：
+
+  1. 最终架构与分区布局：彻底废弃旧版“嵌套 GPT + blkmap + systemd-boot”，改用原生 UFS 分区（cache/sda28 做 /boot、userdata/sda31 做 /），并说明如何保留并挂载安卓 vendor（/dev/sda26）提取固件。
+  2. 突破反复重启与 U-Boot 问题的 5 个核心根因和解法：
+      • 拆穿 blkmap ×8 误诊、主线不扫嵌套 GPT、CONFIG_SYS_BOOTM_LEN=32M < 36.56M、缺 CONFIG_SUPPORT_RAW_INITRD、加载地址撞 reserved-memory（改至 0x99000000/0xa0000000）
+      • Heimdall 刷大分区触发绿色感叹号的秒清技巧（单刷 1 MB BOOT）及改走 LineageOS Recovery fastbootd + 关闭 U-Boot 不兼容 ext4 特性
+      • 主线内核 Failed to execute /init (error -2) 循环重启原因（cpio 漏 bin 目录项 + 改用 Ubuntu 原生 mke2fs）
+      • USB 网卡/串口不枚举与 SSH/字体排障（DTS 补 dr_mode = "peripheral" + high-speed、usb-gadget-setup.sh 的 +x 与 bmAttributes 路径、sshd_config 与 /run/sshd、Uni2-DejaVuBold59x32 字体）
+      • 免 Mac sudo 链路本地代理联网装 Phosh 0.54 及 simpledrm 软渲染（pixman + cairo + scale = 4）配置
+  3. 日常连接/联网/提取安卓固件/重编 U-Boot/回退安卓命令与常见坑速查表。
+
 
 ```
