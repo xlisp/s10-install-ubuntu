@@ -1,150 +1,286 @@
-# Samsung Galaxy S10 (SM-G973N 韩版) 原生 Ubuntu 26.04 安装项目
+# Samsung Galaxy S10 (SM-G973N 韩版) 原生 Ubuntu 26.04 LTS + Phosh 移动桌面
 
-把韩版 Galaxy S10（Exynos 9820，`beyond1lte`）刷成**原生 Ubuntu 26.04 LTS**（非 Ubuntu Touch）。
+将韩版 Galaxy S10（Exynos 9820，`beyond1lte`，8 GB RAM / 128 GB UFS）刷成**原生 Ubuntu 26.04.1 LTS（resolute）+ 主线 Linux 7.2.0-rc2 + Phosh 0.54 原生移动桌面**（非 Ubuntu Touch / 非容器），同时**完整保留安卓 `system`/`vendor`/`product`/`radio` 分区**方便后续直接提取三星固件与驱动研究 WiFi/4G。
 
-> ⚠️ **硬件现状（mainline 内核 7.2，Nura wiki 2026-10）**：
-> ✅ 屏幕/显示、触摸（冷启动后）、USB 网络、内部存储、震动
-> ⚠️ 电池（慢充）、suspend 已禁用（内核已知问题）
-> ❌ WiFi / 蓝牙 / 蜂窝 / 相机 / 音频 / GPS / GPU 加速（纯软渲染）
-> 刷机后手机 = 一台带屏、靠 USB 连电脑联网的 Linux 小主机。**userdata 全部数据清空。**
+> **当前硬件实测状态（2026-12-07，主线内核 `7.2.0-rc2`）**：
+> - ✅ **已跑通**：1440×3040 屏幕显示（`simpledrm`）、Phosh 0.54 触屏移动桌面 + Stevia 虚拟键盘、`s6sy761` 触摸屏（冷启动后）、UFS 内部存储（`/` 110 GiB + `/boot` 562 MiB）、7.3 GiB 内存、USB NCM 网卡 + SSH（`172.16.42.1`）、USB ACM 串口（`/dev/cu.usbmodems10_linux3`）、震动马达、物理按键、慢充/电池信息
+> - ⏳ **后续研究项**（安卓 `vendor` 固件已完整保留在 `/dev/sda26`）：WiFi（`bcm4375`，需 Exynos 9820 主线 PCIe + `brcmfmac`）、蓝牙、4G 蜂窝/通话/短信（注：`SM-G973N` 硬件为 4G 机型不含 5G 基带）、摄像头、音频、Mali-G76 GPU 硬件加速（当前使用 `pixman` + `cairo` 软渲染）、suspend（已 mask 禁用）
 
-## 最终架构
+---
 
+## 一、最终稳定架构（彻底告别嵌套 GPT / blkmap / systemd-boot）
+
+```text
+S-Boot（三星原厂不可替换，不传 DTB → 必须经 U-Boot 链式引导）
+  └─ boot 分区 (sda14, 55 MiB)：自编 U-Boot (chiffathefox/exynos9820 分支改造)
+       ├─ 内置修改后的 beyond1lte DTB（含 USB peripheral 模式 + simple-framebuffer）
+       ├─ 大字体 64pt TrueType 控制台 + BOOTM_LEN=64M + SUPPORT_RAW_INITRD=y
+       └─ 直读原生 UFS 分区 scsi 0:1c (cache = sda28) 并用 booti 直接引导主线内核
+            ├─ 首次安装态：存在 /initramfs-rescue.gz → 进救援安装器 → 格式化 sda31 安装 Ubuntu → 删掉安装器重启
+            └─ 最终运行态：仅剩 /vmlinuz → booti root=/dev/sda31 → Ubuntu 26.04.1 LTS + Phosh 0.54
 ```
-S-Boot（三星原厂引导，不可替换，不传 DTB → mainline 内核必须经 U-Boot）
-  └─ U-Boot（chiffathefox/exynos9820 分支 → boot 分区，自带 beyond1lte DTB + UFS/显示驱动）
-       └─ EFI → systemd-boot（ESP 分区，ext4）
-            ├─ rescue.conf  → 内核 + busybox 救援 initramfs（安装器，安装完自动切默认项）
-            └─ ubuntu.conf  → 内核 root=PARTLABEL=ubuntu-root（最终态）
-                 └─ Ubuntu 26.04 (resolute) — userdata 内嵌 GPT 的 ext4 分区
+
+### UFS 分区布局（零改动主板 GPT，完整保留安卓固件分区）
+
+| 分区 | 设备节点 | 大小 | 文件系统 / 用途 | 说明 |
+|---|---|---|---|---|
+| `boot` | `/dev/sda14` | 55 MiB | Android boot img (`u-boot.img`) | 原厂备份在 `build/flash/boot-stock-backup.img` |
+| `recovery` | `/dev/sda15` | 64.5 MiB | LineageOS 19.1 Recovery | 提供 `fastbootd` 与 root `adb` 兜底 |
+| `cache` | `/dev/sda28` (`scsi 0:1c`) | 600 MiB | ext4 (`LABEL=ubuntu-boot`) → `/boot` | 存放 `/vmlinuz`，已在线 `resize2fs` 扩满 |
+| `userdata` | `/dev/sda31` | 111.5 GiB | ext4 (`LABEL=ubuntu-root`) → `/` | Ubuntu 26.04.1 LTS 根分区（可用 ~104 GiB） |
+| `system` / `vendor` / `product` / `radio` | `sda25` / `sda26` / `sda27` / `sda16` | ~6.8 GiB | **原样未动** | 进 Ubuntu 可 `mount -o ro /dev/sda26 /mnt` 直接提取固件 |
+| microSD 卡 | `/dev/mmcblk0` | 32 GiB | **原样未动** | 主线 DTS 未接 MMC 控制器，完全不受影响 |
+
+---
+
+## 二、核心突破实录：如何解决反复重启与 U-Boot / 启动链全套坑
+
+前期尝试反复重启、卡死在 U-Boot 或内核 panic，逐层解剖源码后发现了 **5 个关键根因** 并全部彻底解决：
+
+### 突破 1：废弃“userdata 内嵌 GPT + blkmap + systemd-boot”，改用原生 UFS 分区直启
+
+旧方案试图在 `userdata`（`sda31`）内部再建一张嵌套 GPT，靠 U-Boot `blkmap` 映射并用 `bootefi bootmgr` 启动 `systemd-boot`，同时踩了 **4 个致命坑**：
+
+1. **误诊 `blkmap ×8` 偏移**：旧尝试看到 `No partition table` 后误以为韩版 UFS 的 4K 扇区与 `blkmap` 的 512B 扇区差 8 倍。查看 U-Boot 源码 `drivers/block/blkmap.c:184` 可知 `blkmap_map_linear()` 会**自动继承源块设备的 `blksz = 4096`**，根本不存在 ×8 偏差；真正原因是 `userdata` 偏移 4096 处根本不是 `EFI PART`（实测是 `0800 0000 0900 0000`）。
+2. **主线内核不会自动扫描分区内的嵌套 GPT（最致命）**：Linux 内核把 `/dev/sda31` 当作分区而非整盘，**不会自动创建 `/dev/sda31p1`、`/dev/sda31p2`**，也不认识嵌套 GPT 的 `PARTLABEL=ubuntu-root`（除非 initramfs 里带 `kpartx`/`dmsetup`）。
+3. **U-Boot `CONFIG_SYS_BOOTM_LEN` 太小**：原 `configs/exynos9820_defconfig` 里 `CONFIG_SYS_BOOTM_LEN=0x2000000`（32 MiB），而 `vmlinuz` 的 ARM64 Image 头里 `image_size=0x2490000`（**36.56 MiB**），直接超限。改为 `CONFIG_SYS_BOOTM_LEN=0x4000000`（64 MiB）。
+4. **U-Boot 缺原始 initramfs 支持 + 内存加载地址撞上 `reserved-memory`**：
+   - 原 `.config` 未开启 `CONFIG_SUPPORT_RAW_INITRD=y`，导致 `booti 0x99000000 0xa0000000:${filesize} ${fdtcontroladdr}` 拒绝加载原始 gzip cpio。
+   - 查看 `exynos9820-common.dtsi` 保留内存：`el2_code@87000000`、`mm_debug@91200000`、`secure_camera@96000000..98200000`。此前把 36 MiB 内核加载到 `0x84000000` 或 `0x90000000` 会直接踩穿保留内存！安全空闲区间在 `0x98200000 ~ 0xbd000000`，最终选定：
+     - 内核加载地址：`0x99000000`（`0x99000000 ~ 0x9b500000`）
+     - initramfs 加载地址：`0xa0000000`
+     - FDT：直接使用 U-Boot 实时修补过 6 组 DRAM bank 的 `${fdtcontroladdr}`
+
+**最终改造后的 U-Boot 启动脚本（`board/samsung/exynos-mobile/exynos-mobile.env`）**：
+```sh
+bootcmd=mw.l 0x19030070 0x1281 1;
+	ufs init;
+	scsi scan;
+	setenv bootpart 1c;
+	part number scsi 0 CACHE bootpart;
+	echo "=== S10 Ubuntu Boot (scsi 0:${bootpart}) ===";
+	if load scsi 0:${bootpart} 0x99000000 /vmlinuz; then
+		echo "vmlinuz loaded (${filesize} bytes)";
+		if load scsi 0:${bootpart} 0xa0000000 /initramfs-rescue.gz; then
+			echo "=== RESCUE INSTALLER ===";
+			setenv bootargs "console=tty0 loglevel=8 panic=30";
+			booti 0x99000000 0xa0000000:${filesize} ${fdtcontroladdr};
+		else
+			echo "=== UBUNTU 26.04 LTS ===";
+			setenv bootargs "root=/dev/sda31 rootfstype=ext4 rootwait rw console=tty0 console=ttyGS0,115200n8 fbcon=font:TER16x32 loglevel=4";
+			booti 0x99000000 - ${fdtcontroladdr};
+		fi;
+	else
+		echo "ERROR: failed to load /vmlinuz from scsi 0:${bootpart}";
+		part list scsi 0;
+		ls scsi 0:${bootpart} /;
+	fi;
+	pause;
+	bootmenu
+```
+*(注：U-Boot 分区编号使用十六进制，`sda28` = `0x1c`；同时 `scsi scan` 时出现的若干 `exynos-ufshc: OCS error from controller = 7` 是扫描空 LUN 产生的无害日志，不影响 `scsi 0` 读写。)*
+
+---
+
+### 突破 2：Heimdall 刷大分区触发绿色感叹号 + U-Boot `Failed to load '/vmlinuz'` 死循环
+
+- **现象 1（绿色感叹号 / Smart Switch 紧急恢复屏）**：
+  用 `heimdall` 一次刷 `CACHE`（144 MiB）+ `BOOT`（1 MiB）时，虽然进度条走到 100%，但收尾报 `ERROR: Failed to receive session end confirmation!`，重启后三星 S-Boot 弹出韩文感叹号界面（Smart Switch 紧急恢复）。
+  - **秒清技巧**：无需重刷整机！这个界面本质仍在 Download 模式，只需 `heimdall flash --BOOT build/flash/u-boot.img`（仅 1 MiB，0.5 秒正常完成 `EndSession + Reboot`）即可立刻清除标志位并正常重启。
+  - **额外注意**：`heimdall print-pit --no-reboot` 结束会话后，三星 Download 模式不会接受第二次连接，需要重启重新进 Download 模式。
+- **现象 2（U-Boot 反复循环 `Failed to load '/vmlinuz'`）**：
+  U-Boot 日志里**没有**打印 `Can't set block device` 或 `Unrecognized filesystem type`，直接报 `Failed to load '/vmlinuz'`。对照 `fs/fs.c` 源码可知：`ext4fs_mount()` 已经成功，只是分区里没有 `/vmlinuz`——证明 `heimdall` 未完成 `EndSession` 时 `CACHE` 并未真正提交，里面仍是安卓原来的空 ext4 `/cache`！
+- **根治方案**：
+  1. 用 `heimdall` 只刷 65 MiB 的 LineageOS `recovery.img`（7 秒 100% 稳定），进 U-Boot 菜单选 **`6. Recovery`** → LineageOS Recovery 选 **`Advanced` → `Enter fastboot`**（进入 `fastbootd`）。
+  2. 在 Mac 上用自带的 Android `mke2fs`（1.47.2）直接 `-d` 打包 `boot-cache.img`（144 MiB），且**必须关闭 U-Boot 不兼容的新 ext4 特性**：
+     ```bash
+     /usr/local/bin/mke2fs -F -t ext4 -b 4096 \
+       -O ^64bit,^metadata_csum,^orphan_file,^metadata_csum_seed \
+       -L ubuntu-boot -d /tmp/boot-cache-dir build/flash/boot-cache.img 144M
+     ```
+  3. 走 `fastbootd` 刷入：`fastboot flash cache build/flash/boot-cache.img && fastboot reboot`（**4.3 秒写完**，彻底告别 Heimdall 大文件问题）。
+
+---
+
+### 突破 3：主线内核 0.9s 启动但卡 `Failed to execute /init (error -2)` 反复重启
+
+- **现象**：刷完 `cache` 后，主线 Linux `7.2.0-rc2` 成功引导，0.46s 认出全部 `sda1..sda31` 和触摸屏 `s6sy761`，但在 0.94s 报：
+  `Run /init as init process` → `Failed to execute /init (error -2)` → Kernel panic 循环重启。
+- **根因**：
+  1. 打包 `initramfs-rescue.gz` 时只往 cpio 喂了 `init` 和 `bin/busybox`，**漏掉了 `bin` 目录本身**，内核解包 initramfs 时跳过 `bin/busybox`，导致 `/init` 头部 `#!/bin/busybox sh` 找不到解释器报 `-ENOENT`（`-2`）。
+  2. 原方案把 Alpine 动态链接的 `mke2fs` 塞进 initramfs，但该 `mke2fs` 依赖 `libarchive.so.13` 等一串 `.so`，极易运行崩。
+- **根治方案（`build/build-rescue.sh` + `build/rescue/init`）**：
+  1. initramfs 仅放静态编译的 `bin/busybox` + 软链 `bin/sh -> busybox` + `init`（`#!/bin/sh`），用 `find . -mindepth 1 | sed 's|^\./||' | sort | cpio -o -H newc -R 0:0` 完整打包所有目录节点，总大小仅 693 KB。
+  2. 救援安装器直接挂载 `/dev/sda28` 到 `/boot` 读取 `/boot/payload.tar.gz`，在 RAM 里解压 `ubuntu-base.tar.gz` 到 `/tmp/ub` 并 **chroot 调用 Ubuntu 自带的原生 glibc `/usr/sbin/mke2fs`** 格式化 `/dev/sda31`（`-L ubuntu-root`），随后解压 rootfs、装完 147 个 deb、配置账号与服务、删除 `/boot/initramfs-rescue.gz` 与 `/boot/payload.tar.gz` 后自动重启——**一次跑通进入 `Ubuntu 26.04.1 LTS s10-ubuntu tty1`！**
+
+---
+
+### 突破 4：成功进 Ubuntu 登录终端，但 USB 网卡/串口不出现、SSH 失败、屏幕字体极小
+
+进入 `s10-ubuntu login:` 后，逐一排查解决了 4 个收尾问题：
+
+1. **USB 网卡/串口无设备（设备树缺 `dr_mode`）**：
+   `exynos9820-common.dtsi` 里的 `&usbdrd_dwc3` 没写 `dr_mode`，主线内核 `CONFIG_USB_DWC3_DUAL_ROLE=y` 默认落到 OTG/Host 模式，导致 `/sys/class/udc` 为空。
+   - **修复**：在 `build/uboot/u-boot/dts/upstream/src/arm64/exynos/exynos9820-common.dtsi` 添加：
+     ```dts
+     &usbdrd_dwc3 {
+     	dr_mode = "peripheral";
+     	maximum-speed = "high-speed";
+     	snps,dis_u2_susphy_quirk;
+     	snps,dis_u3_susphy_quirk;
+     };
+     ```
+     增量重编 `u-boot.img` 并 `fastboot flash boot`（0.12 秒）即可生效，无需重装 Ubuntu。
+2. **`usb-gadget-setup.sh` 权限、属主与 configfs 路径错误**：
+   - 从 macOS overlay 复制的 `usb-gadget-setup.sh` 和 `firstboot.sh` 缺少 `+x` 权限，且 `/`、`/etc` 属主变成 `501:20`（导致 `systemd-tmpfiles` 和 `polkitd` 报 `unsafe path transition`）。
+   - 原脚本第 20 行写了 `echo 0x0080 > "$GADGET/bmAttributes"`（configfs 根目录无此文件，应在 `configs/c.1/bmAttributes`），`set -e` 直接退出；同时应设 `bcdUSB = 0x0200`。
+   - 脚本自动找非 `lo` 网卡时误把 `172.16.42.1/24` 配给了排在 `usb0` 前面的 `ip6_vti0`，需显式指定 `usb0`（并在 `10-usb0.network` 里用 `MACAddress=9a:44:f2:10:20:31` 匹配）。
+   - **修复**：进 LineageOS Recovery → `Advanced → Enable ADB`，直接 `mount /dev/block/by-name/userdata /mnt/ub` 修复权限、属主与脚本后重启，拔插一次 USB 线，Mac 侧立刻识别出 `Samsung S10 (Ubuntu)`（`en6`）与串口 `/dev/cu.usbmodems10_linux3`！
+3. **SSH 服务启动失败**：
+   离线 `dpkg` 安装未触发 `ucf` 生成 `/etc/ssh/sshd_config`，且首次运行 `sshd -t` 缺少 `/run/sshd`。补齐 `/etc/ssh/sshd_config`（开启 `PasswordAuthentication yes`、`PermitRootLogin yes`）并 `mkdir -p /run/sshd` 后，`ssh.service` 与 `ssh.socket` 立即监听 `22` 端口。
+4. **TTY1 终端字体太小**：
+   内核参数 `fbcon=font:TER16x32` 会被 Ubuntu 自带的 `console-setup.service` 覆盖回 `8x16`。移除 `console-setup.service` 自启，新增 `s10-console-font.service` 在开机时设置 `Uni2-DejaVuBold59x32.psf.gz`，并顺手 `resize2fs /dev/sda28` 把 `/boot` 在线扩容到完整的 562 MiB。
+
+---
+
+### 突破 5：免 Mac `sudo` 联网安装 Phosh 0.54 移动桌面
+
+- **免 `sudo` 联网技巧**：macOS 插入 USB NCM 网卡（`en6`）后会自动分配链路本地 IP（如 `169.254.112.100/16`）。通过串口给手机 `usb0` 加上同网段 IP `169.254.112.101/16`，在 Mac 用户态起一个临时 Python HTTP 代理监听 `169.254.112.100:18080`，同步手机 UTC 时间（避免 `apt` 证书/Release 日期校验失败），再配置 `/etc/apt/apt.conf.d/99-usb-proxy` 即可全速 `apt update && apt install`（装完后清理代理配置）。
+- **已安装的桌面组件**：
+  ```bash
+  apt-get -f install -y
+  apt-get install -y --no-install-recommends \
+    phosh-core phosh-mobile-settings phosh-mobile-tweaks \
+    gnome-console nautilus gnome-text-editor \
+    fonts-noto-core fonts-noto-cjk \
+    mesa-libgallium libgl1-mesa-dri libgles2 xwayland \
+    libinput-tools curl ca-certificates
+  ```
+- **S10 `simpledrm` + 1440×3040 高分屏关键配置**：
+  1. 加入设备组：`usermod -aG video,input,render,tty ubuntu`
+  2. `/etc/phosh/phoc.ini`（`scale = 4` 等效 `360×760` 标准手机逻辑分辨率）：
+     ```ini
+     [core]
+     xwayland=true
+
+     [output:Unknown-1]
+     mode = 1440x3040
+     scale = 4
+     ```
+  3. `/etc/systemd/system/phosh.service.d/s10.conf`（强制 CPU 软渲染适配 `simpledrm`）：
+     ```ini
+     [Service]
+     Environment=WLR_RENDERER=pixman
+     Environment=WLR_NO_HARDWARE_CURSORS=1
+     Environment=LIBGL_ALWAYS_SOFTWARE=1
+     Environment=GSK_RENDERER=cairo
+     Environment=MOZ_ENABLE_WAYLAND=1
+     ```
+  4. 启用开机自启：`systemctl set-default graphical.target && systemctl enable --now phosh.service`
+
+---
+
+## 三、日常使用、连接与运维速查
+
+### 登录信息
+- **账号密码**：`ubuntu` / `ubuntu`、`root` / `ubuntu`
+- **Phosh 锁屏解锁**：上滑输入 `ubuntu`（数字键盘界面点左下角键盘图标切换字母键盘；也可在设置里改为纯数字密码）
+- **Mac SSH 公钥**：已写入手机 `root` 与 `ubuntu` 的 `~/.ssh/authorized_keys`，支持免密登录
+
+### 1. USB 串口直连（无需配 IP，随时可用）
+```bash
+screen /dev/cu.usbmodems10_linux3 115200
+# 退出 screen：Ctrl+A → K → Y
 ```
 
-userdata 分区被当作整块磁盘，内建 GPT：
+### 2. USB 网卡 + SSH + 共享 Mac 网络
+```bash
+# 查看 S10 对应的网卡号（通常为 en6）
+networksetup -listallhardwareports | grep -A1 "Samsung S10"
 
-| 分区 | 大小 | 文件系统 | 作用 |
-|---|---|---|---|
-| `esp` | 512MiB | ext4 | systemd-boot + vmlinuz + 救援 initramfs |
-| `ubuntu-root` | ~110GiB | ext4 (PARTLABEL=ubuntu-root) | Ubuntu rootfs |
-| （未分区尾部） | 1GiB | raw | payload 暂存区（安装器从这里读取） |
+# 配置 Mac 端 IP 并 SSH
+sudo ifconfig en6 172.16.42.2/24 up
+ssh ubuntu@172.16.42.1
 
-## 三个关键环境事实（踩过的坑）
-
-1. **S-Boot 不能直接引导 mainline 内核**（不传 DTB）→ boot 分区必须是 U-Boot；
-   mainline 内核只在 U-Boot 的 EFI+DTB 链路下才能启动。
-2. **S10 Download 模式没有 fastboot**（S20+ 才有）→ 刷 recovery/U-Boot 用 heimdall
-   （本机源码编译 v1.4.2，链接参数需 `-framework IOKit CoreFoundation Security`）。
-   **heimdall 刷大分区会中断**（pmOS 官方注释）→ 只用它刷小镜像，大数据走 adb。
-3. **recovery/TWRP 内核（4.14）不可靠**：loop 设备写入黑洞、vfat/ext4 挂载失败、
-   无嵌套分区重扫、toybox dd 语义怪异 → **所有文件系统操作要么在 chroot（ubuntu-base
-   自带 C 工具：sfdisk/mke2fs/debugfs）要么在救援内核（mainline，一切正常）里做**。
-   另外 Ubuntu 26.04 的 coreutils 是 **Rust 实现**，其 `dd` 在 recovery 的老内核 chroot
-   里会 panic —— 一律避免在 chroot 里用 dd。
-
-## 目录结构
-
+# 开启 NAT 共享网络给手机（供 apt / 上网使用）
+sudo sysctl -w net.inet.ip.forwarding=1
+echo "nat on en0 from 172.16.42.0/24 to any -> (en0)" | sudo pfctl -f -
+sudo pfctl -e
 ```
+*(若重启手机后 Mac 侧未立刻枚举出 USB 网卡，热拔插一次 USB 线即可。)*
+
+### 3. 从保留的安卓分区提取固件 / 驱动（后续折腾 WiFi / 4G / 音频）
+```bash
+# 手机 Ubuntu 内直接只读挂载原厂 vendor 分区
+sudo mkdir -p /mnt/android-vendor /mnt/android-system
+sudo mount -o ro /dev/sda26 /mnt/android-vendor
+ls /mnt/android-vendor/firmware   # 含 bcm4375 蓝牙/WiFi、AP_AUDIO_SLSI、NPU 等固件
+
+# 如需查看 system 分区
+sudo mount -o ro /dev/sda25 /mnt/android-system
+```
+
+### 4. 编译与更新 U-Boot（Mac 端）
+```bash
+cd ~/PyPro/s10-install-ubuntu/build/uboot/u-boot
+export PATH="$HOME/tools/bash52/bin:/usr/local/opt/make/bin:$PATH"
+export OPENSSL3="$(brew --prefix openssl@3)"
+
+# 首次或改 defconfig 时需要重跑 defconfig 并禁用 mkeficapsule：
+# gmake O=../out CROSS_COMPILE=aarch64-linux-musl- HOSTCFLAGS="-I$OPENSSL3/include" HOSTLDFLAGS="-L$OPENSSL3/lib" exynos9820_defconfig
+# sed -i '' 's/^CONFIG_TOOLS_MKEFICAPSULE=.*/# CONFIG_TOOLS_MKEFICAPSULE is not set/' ../out/.config
+
+# 增量编译 + 打包 Android boot 镜像
+gmake O=../out CROSS_COMPILE=aarch64-linux-musl- HOSTCFLAGS="-I$OPENSSL3/include" HOSTLDFLAGS="-L$OPENSSL3/lib" -j8
+cd ~/PyPro/s10-install-ubuntu/build
+python3 -I assets/mkbootimg_lite.py --kernel uboot/out/u-boot.bin --out flash/u-boot.img
+```
+刷入更新：`fastboot flash boot build/flash/u-boot.img`（在 LineageOS Recovery `fastbootd` 下）或 `heimdall flash --BOOT build/flash/u-boot.img`（Download 模式）。
+
+### 5. 进入 U-Boot 菜单 / Recovery / 回退安卓
+- **进 U-Boot 菜单**：开机黑屏刚亮时**按住音量下键** → 可选 `6. Recovery` 进入 LineageOS Recovery（含 `fastbootd` 与 root `adb`）。
+- **回退原厂安卓**：进 Download 模式执行：
+  ```bash
+  ./build/Heimdall/build/bin/heimdall flash --BOOT build/flash/boot-stock-backup.img
+  ```
+  随后在 Recovery 里双清 `userdata` 与 `cache` 即可回到原厂 Android 12（`system`/`vendor`/`product`/`radio` 一直未动）。
+
+---
+
+## 四、关键目录结构
+
+```text
 build/
 ├── flash/
-│   ├── boot-stock-backup.img   原厂 boot 备份（恢复安卓的命根子，勿删！）
-│   ├── recovery.img            LineageOS recovery（被 TWRP 替代亦可）
-│   ├── u-boot.img              U-Boot Android boot 镜像 → 刷入 boot 分区
-│   ├── ubuntu-base.tar.gz      Ubuntu 26.04.1 base rootfs
-│   ├── staging-payload.tar.gz  暂存区 blob（rootfs源+debs+内核+ESP素材+救援initramfs）
-│   ├── initramfs-rescue.gz     busybox 救援 initramfs
-│   ├── twrp-stage.sh           设备端：暂存 payload + 预置 ESP（TWRP 内运行）
-│   └── final-flash.sh          Mac 端驱动：推文件 + 跑设备端脚本 + 重启
+│   ├── boot-stock-backup.img   原厂 boot 备份（回退安卓命根子，勿删！）
+│   ├── recovery.img            LineageOS 19.1 Recovery（提供 fastbootd + root adb）
+│   ├── u-boot.img              自编 U-Boot（大字体 + 64M BOOTM + raw initrd + USB peripheral DTB）
+│   ├── boot-cache.img          144 MiB ext4 /boot 镜像（刷入 cache 分区 sda28）
+│   ├── initramfs-rescue.gz     精简 busybox-static 救援 initramfs（693 KB）
+│   ├── staging-payload.tar.gz  安装载荷（ubuntu-base + 147 debs + 7.2 modules + overlay）
+│   ├── ubuntu-base.tar.gz      Ubuntu 26.04.1 LTS arm64 base rootfs
+│   └── debs/                   147 个离线基础 deb 闭包
 ├── assets/
-│   ├── vmlinuz                 pmOS/Nura mainline 内核 7.2.0-rc2 (EFI stub)
-│   ├── esp/                    ESP 内容素材（systemd-boot、loader 配置）
-│   ├── rootfs/                 rootfs overlay（USB 网络/串口/apt 源等）
-│   ├── resolve-debs.py         deb 依赖闭包解析器（TUNA Packages 索引）
-│   └── mkbootimg_lite.py       Android boot v0 打包器（S10 参数）
-├── rescue/init                 救援安装器脚本（mainline 内核 + busybox 运行）
-├── build-rescue.sh             构建救援 initramfs + 暂存 blob
-├── stage-esp.sh → flash/twrp-stage.sh   （已合并为 twrp-stage.sh）
-├── Heimdall/build/bin/heimdall 已编译 heimdall CLI
-└── uboot/out/u-boot.bin        已编译 U-Boot（→ u-boot.img）
+│   ├── vmlinuz                 Nura/pmOS 主线内核 7.2.0-rc2 (35.1 MiB ARM64 Image)
+│   ├── rootfs/                 rootfs overlay（usb-gadget、networkd、sshd、fstab、TUNA 源）
+│   └── mkbootimg_lite.py       Android boot v0 打包器
+├── rescue/init                 主线内核救援安装器（直读 sda28、格式化 sda31、安装配置并自清理）
+├── build-rescue.sh             构建 initramfs-rescue.gz + staging-payload.tar.gz
+├── Heimdall/build/bin/heimdall 本机编译的 Heimdall v1.4.2
+└── uboot/                      chiffathefox/u-boot (exynos9820) 源码与编译输出
 ```
 
-## 完整流程
+---
 
-### 阶段 0：准备（本仓库已完成的构建）
+## 五、常见坑速查表
 
-- `brew`（TUNA 镜像）+ 源码编译：heimdall、GNU make 4.4、bash 5.2（~/tools/bash52）
-- 交叉编译 U-Boot：`aarch64-linux-musl-gcc`（本机已有 musl-cross），
-  `./cruelbuild`-式流程：`make O=../out CROSS_COMPILE=aarch64-linux-musl- exynos9820_defconfig && make -j`
-- 从 Nura edge 仓库下载 `linux-postmarketos-exynos9820-7.2.0-r1.apk`（vmlinuz+modules），
-  从 Alpine 仓库提取 systemd-bootaa64.efi、busybox-static、静态版 e2fsprogs 的动态 mke2fs+musl
-- 从 TUNA 下载 ubuntu-base-26.04.1-arm64（**不含 systemd**！→ 本地按 Packages 索引解析
-  145 个 deb 闭包：systemd/udev/kmod/openssh-server/sudo/fdisk/dosfstools…）
-- `./build-rescue.sh` → initramfs-rescue.gz + staging-payload.tar.gz
-
-### 阶段 1：解锁链路（本机已做）
-
-1. 手机 OEM 解锁（开发者选项 → OEM 解锁 → Download 模式长按音量+；**已解锁可跳过**）
-2. `heimdall flash --RECOVERY recovery.img`（或用户自行刷 TWRP）→ 进入 recovery
-3. **备份原厂 boot**：`adb shell dd if=/dev/block/by-name/boot of=/tmp/boot.bak && adb pull`
-4. 刷 TWRP 后先做一次**冷启动**（触摸屏在软重启后失效，冷启动恢复 —— Nura 已知问题）
-
-### 阶段 2：分区（TWRP 内，本机已做，脚本化见 git 历史）
-
-在 TWRP 的 chroot（ubuntu-base + fdisk deb）里对 userdata 分区内建 GPT：
-
-```
-label: gpt
-name="esp", size=512MiB, type=uefi
-name="ubuntu-root", size=28828416, type=linux      # 余下 1GiB 为暂存区
-```
-
-并把 **U-Boot** 写入 boot 分区（`dd if=u-boot.img of=/dev/block/by-name/boot`）。
-
-### 阶段 3：一键刷入（final-package）
-
-前提：TWRP 已就位、userdata 已按上表分区、boot 分区刷过 U-Boot 后被覆盖也不影响
-（本包自带 U-Boot）。手机 adb 已授权（TWRP 下弹窗点允许；触摸失灵就先冷启动）。
-
-```bash
-cd ~/PyPro/s10-install-ubuntu
-adb push final-package /tmp/pkg
-adb shell sh /tmp/pkg/FLASH-ME.sh     # 跑完自动重启
-```
-
-脚本做四件事：boot 分区刷 U-Boot（大字体 + blkmap x8 修复）→ payload 写入暂存区 →
-chroot mke2fs+debugfs 构建 ESP（systemd-boot + extlinux 双引导，默认 rescue）→
-重启。随后救援安装器在 mainline 内核上自动完成安装并切换默认启动项，再次重启即
-进入 Ubuntu 26.04（纯终端）。
-
-调试通道：rescue 起来后 USB NCM 网卡出现（Mac 侧 `sudo ifconfig enX 172.16.42.2/24 up`），
-`nc 172.16.42.1 23` 进 busybox shell；屏幕上 panic=30 会把错误信息停留 30 秒可读。
-
-### 首次启动后（阶段 4）
-
-- 屏幕：fbcon 控制台 + getty@tty1（账号 `ubuntu` / `root`，密码均 `ubuntu`）
-- USB 串口：`screen /dev/tty.usbmodem* 115200`（root 自动登录）
-- USB 网络：Mac 侧 `sudo ifconfig enX 172.16.42.2/24 up`（enX = 新出现的 USB 网卡），
-  手机侧 172.16.42.1；共享网络：
-  ```bash
-  sudo sysctl -w net.inet.ip.forwarding=1
-  echo "nat on en0 from 172.16.42.0/24 to any -> (en0)" | sudo pfctl -f -
-  sudo pfctl -e
-  ```
-- SSH：`ssh ubuntu@172.16.42.1`（openssh-server 已预装）
-- 装桌面：`sudo apt update && sudo apt install lxqt sddm`（TUNA ubuntu-ports 源已配好）
-
-### 回退安卓
-
-- `heimdall flash --BOOT flash/boot-stock-backup.img`（或 Odin 刷原厂完整固件）
-- userdata 恢复出厂即可重建（GPT 会被 Android 重写）
-
-## 已知坑速查
-
-| 症状 | 原因/解法 |
-|---|---|
-| 卡三星 logo | boot 分区镜像无法被 S-Boot 引导（如直启 mainline 内核）→ 重刷 U-Boot |
-| 触摸失灵 | TWRP/recovery 软重启后的已知问题 → 冷启动（长按电源 10s） |
-| 授权弹窗点不动 | 同上，先冷启动再点允许 |
-| recovery/loop 下写入丢失 | 4.14 recovery 内核 loop 黑洞 → 用 staging+chroot 方案（本仓库已如此） |
-| chroot 里 dd 段错误 | Ubuntu 26.04 Rust coreutils 在老内核 panic → 换 recovery 的 toybox dd |
-| mksh heredoc 报错 | recovery 的 mksh heredoc 临时文件问题 → 全部 printf+管道/文件 |
-| rescue 循环重启 | init 顺序错误（busybox --install 需先挂 /proc）→ 已修复；panic=30 便于读屏 |
-| GPT "消失" | 4K 扇区设备 LBA1 = 字节 4096，不是 512 —— 检查位置要对 |
+| 症状 | 根因 | 解法 |
+|---|---|---|
+| U-Boot 报 `No partition table` / 嵌套分区找不到 | 旧方案 `userdata` 内嵌 GPT + 主线内核不扫嵌套分区 | 改用原生 UFS 分区 `cache` (`sda28`=`scsi 0:1c`) 做 `/boot`、`userdata` (`sda31`) 直接做 `/` |
+| U-Boot 无法引导 35 MiB 内核或 raw initramfs | `CONFIG_SYS_BOOTM_LEN=32M` 不足、未开 `SUPPORT_RAW_INITRD`、加载地址撞上 `reserved-memory` | `BOOTM_LEN=0x4000000` + `SUPPORT_RAW_INITRD=y` + 加载至 `0x99000000`/`0xa0000000` |
+| Heimdall 刷大分区后出韩文绿色感叹号 | `EndSession` 未确认导致更新标志位残留且 `CACHE` 未提交 | 单刷 1 MB `heimdall flash --BOOT u-boot.img` 清标志；大分区一律走 LineageOS Recovery `fastbootd` |
+| 主线内核 `Failed to execute /init (error -2)` 循环重启 | initramfs cpio 漏打 `bin` 目录项 | 用 `find . -mindepth 1` 完整打目录并建 `bin/sh -> busybox`，shebang 用 `#!/bin/sh` |
+| 进 Ubuntu 后 Mac 识别不到 USB 网卡/串口 | DTS 缺 `dr_mode = "peripheral"`；或脚本缺 `+x` / `bmAttributes` 路径错 / 需热拔插 | 补全 DTS `dr_mode`、修正 `usb-gadget-setup.sh` 权限与路径；开机后热拔插一次 USB 线 |
+| `ssh.service` 启动失败 | 离线装 `openssh-server` 未生成 `/etc/ssh/sshd_config` 与 `/run/sshd` | 手动写入 `/etc/ssh/sshd_config` 并 `mkdir -p /run/sshd` |
+| 触摸屏无响应 | 主线 `s6sy761` 软重启后已知问题 | 长按电源键强制**冷启动**一次即可恢复 |
+| Phosh 桌面元素过小或黑屏卡顿 | 1440×3040 高分屏默认 scale=1 + `simpledrm` 无硬件 GL | `phoc.ini` 设 `scale = 4`，`s10.conf` 设 `WLR_RENDERER=pixman` + `GSK_RENDERER=cairo` |
