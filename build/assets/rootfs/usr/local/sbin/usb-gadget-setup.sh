@@ -16,8 +16,7 @@ mkdir -p "$GADGET"
 echo 0x1d6b  > "$GADGET/idVendor"    # Linux Foundation
 echo 0x0104  > "$GADGET/idProduct"   # Multifunction Composite Gadget
 echo 0x0100  > "$GADGET/bcdDevice"
-echo 0x0300  > "$GADGET/bcdUSB"
-echo 0x0080  > "$GADGET/bmAttributes"
+echo 0x0200  > "$GADGET/bcdUSB"
 
 mkdir -p "$GADGET/strings/0x409"
 echo "s10-linux"               > "$GADGET/strings/0x409/serialnumber"
