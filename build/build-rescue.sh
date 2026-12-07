@@ -1,7 +1,7 @@
 #!/bin/bash
 # ============================================================================
 # build-rescue.sh — assemble:
-#   - flash/initramfs-rescue.gz (busybox-static + rescue/init)
+#   - flash/initramfs-rescue.gz (busybox-static + /bin/sh + rescue/init)
 #   - flash/staging-payload.tar.gz (ubuntu-base + debs + modules + overlay)
 # ============================================================================
 set -e
@@ -11,20 +11,23 @@ APKS="$SCRIPT_DIR/apks"
 WORK=/tmp/rescue-build
 
 rm -rf "$WORK"
-mkdir -p "$WORK"/{bin,dev,proc,sys,tmp,mnt,boot,x}
+mkdir -p "$WORK"/root/{bin,dev,proc,sys,tmp,mnt,boot} "$WORK/x"
 
 echo "== extract busybox-static =="
 tar xzf "$APKS/busybox-static.apk" -C "$WORK/x"
-cp "$WORK/x/bin/busybox.static" "$WORK/bin/busybox"
-chmod 755 "$WORK/bin/busybox"
+cp "$WORK/x/bin/busybox.static" "$WORK/root/bin/busybox"
+chmod 755 "$WORK/root/bin/busybox"
+ln -sf busybox "$WORK/root/bin/sh"
+file "$WORK/root/bin/busybox"
 
 echo "== build initramfs-rescue.gz =="
-cp "$SCRIPT_DIR/rescue/init" "$WORK/init"
-chmod 755 "$WORK/init"
-cd "$WORK"
-{ echo "init"; echo "bin/busybox"; } | cpio -o -H newc -C 4096 2>/dev/null | gzip -1 > initramfs-rescue.gz
-cp initramfs-rescue.gz "$SCRIPT_DIR/flash/initramfs-rescue.gz"
-ls -la "$SCRIPT_DIR/flash/initramfs-rescue.gz"
+cp "$SCRIPT_DIR/rescue/init" "$WORK/root/init"
+chmod 755 "$WORK/root/init"
+cd "$WORK/root"
+find . -mindepth 1 | sed 's|^\./||' | sort | cpio -o -H newc -R 0:0 2>/dev/null | gzip -1 > "$WORK/initramfs-rescue.gz"
+cp "$WORK/initramfs-rescue.gz" "$SCRIPT_DIR/flash/initramfs-rescue.gz"
+echo "== verify initramfs entries =="
+gzip -dc "$SCRIPT_DIR/flash/initramfs-rescue.gz" | cpio -tv
 
 echo "== build staging-payload.tar.gz =="
 PAYLOAD="$WORK/payload"

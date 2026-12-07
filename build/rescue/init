@@ -1,4 +1,4 @@
-#!/bin/busybox sh
+#!/bin/sh
 # ============================================================================
 # rescue init — mainline kernel (7.2) + busybox-static
 # Booted by U-Boot directly from /dev/sda28 (cache -> /boot):
@@ -51,10 +51,12 @@ setup_gadget() {
 
 if setup_gadget; then
     sleep 2
-    ip link set usb0 up 2>/dev/null || ifconfig usb0 up 2>/dev/null || true
-    ip addr add 172.16.42.1/24 dev usb0 2>/dev/null || ifconfig usb0 172.16.42.1 netmask 255.255.255.0 2>/dev/null || true
+    NETIF=$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | head -n1)
+    [ -n "$NETIF" ] || NETIF=usb0
+    ip link set "$NETIF" up 2>/dev/null || ifconfig "$NETIF" up 2>/dev/null || true
+    ip addr add 172.16.42.1/24 dev "$NETIF" 2>/dev/null || ifconfig "$NETIF" 172.16.42.1 netmask 255.255.255.0 2>/dev/null || true
     telnetd -b 172.16.42.1:23 -l /bin/sh
-    echo "USB NCM ready: 172.16.42.1 (telnet port 23)"
+    echo "USB NCM ready on $NETIF: 172.16.42.1 (telnet port 23)"
 else
     echo "WARN: USB gadget failed to bind"
 fi
