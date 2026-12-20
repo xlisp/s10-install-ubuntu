@@ -66,3 +66,32 @@
 ──────────────────────────────────────────────────────────────────────────────────────────
 ? for shortcuts
 ```
+
+```
+────────────────────────────────────────────────────────────
+> 目前是 Ubuntu 桌面 。usb已经连接了。
+
+○ Thought for 30.6s (Initial assumption was a simple hardware enumeration glitch requ...)
+● Ran 4 commands (+2 · DTC=build/uboot/out/... ×2) (ctrl+o to expand)
+
+  Mac 侧目前还没枚举出 S10 的 USB 网卡/串口（en6 和 /dev/cu.usbmodem* 都还没出现）。
+
+  先试最快的两步：
+
+  1. 先把手机端的 USB 线拔掉再重新插一次（S10 的 DWC3 peripheral
+  模式开机后经常需要热拔插一次才能在 Mac
+  上枚举出网卡和串口）。拔插完回复我一声，我立刻在 Mac 侧检测并 SSH 连进去。
+  2. 如果拔插后 Mac 还是完全没反应（或者想直接刷刚修好的 u-boot-wifi.img）：
+      • 长按 电源 + 音量下 强制重启；
+      • 黑屏刚亮时按住 音量下 进入 U-Boot 菜单 → 选 Enter Fastboot Mode（或进 Download
+      模式），告诉我一声，我直接从 Mac 刷入修好 mailbox 兼容性的
+      build/flash/u-boot-wifi.img，然后进 Ubuntu 一次把 Wi-Fi
+      和热重启触摸补丁全部装完实测。
+
+
+----
+> Enter Fastboot Mode 。选择了，还是会进去系统。因为这个是odin的。我现在进入了 recover
+  提供的fastbootd 。你刷机吧。
+
+```
+
