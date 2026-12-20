@@ -1,38 +1,44 @@
 # Samsung Galaxy S10 (SM-G973N 韩版) 原生 Ubuntu 26.04 LTS + Phosh 移动桌面
 
-将韩版 Galaxy S10（Exynos 9820，`beyond1lte`，8 GB RAM / 128 GB UFS）刷成**原生 Ubuntu 26.04.1 LTS（resolute）+ 主线 Linux 7.2.0-rc2 + Phosh 0.54 原生移动桌面**（非 Ubuntu Touch / 非容器），同时**完整保留安卓 `system`/`vendor`/`product`/`radio` 分区**方便后续直接提取三星固件与驱动研究 WiFi/4G。
+将韩版 Galaxy S10（Exynos 9820，`beyond1lte`，8 GB RAM / 128 GB UFS）刷成**原生 Ubuntu 26.04.1 LTS（resolute）+ Linux `7.2.15-s10e-2` + Phosh 0.54 原生移动桌面**（非 Ubuntu Touch / 非容器），同时**完整保留安卓 `system`/`vendor`/`product`/`radio` 分区**（可随时零损回退原厂 Android 12）。
 
-> **当前硬件实测状态（2026-12-20，主线内核 `7.2.0-rc2`）**：
-> - ✅ **已跑通**：
->   - **显示与 GPU 3D 硬件加速**：1440×3040 屏幕显示（`simpledrm`）+ **Mali-G76 MC12 GPU 硬件加速（`panfrost 1.6.0` + Mesa 26.2.4，OpenGL 3.1 / OpenGL ES 3.1，100–702 MHz 12 档 `devfreq` 调频）** + Phosh 0.54 触屏移动桌面（`WLR_RENDERER=gles2`）+ Stevia 虚拟键盘
->   - **Wi-Fi（2.4G / 5G）**：BCM4375（PCIe Gen2 x1，`exynos9820-pcie` + `phy-exynos9820-pcie` + `brcmfmac` + 韩版 SM-G973N 原厂固件 + `wpasupplicant`），`wlp1s0` 可正常扫描、连接与开机自动重连
->   - **触摸屏（冷启动 + 热重启均稳定）**：`s6sy761`，已通过 [fix-s6sy761-warm-reboot.patch](patches/fix-s6sy761-warm-reboot.patch) 根治主线热重启失灵 bug
->   - **存储与基础外设**：UFS 内部存储（`/` 110 GiB + `/boot` 562 MiB）、7.3 GiB 内存、USB NCM 网卡 + SSH（`172.16.42.1`）、USB ACM 串口（`/dev/cu.usbmodems10_linux3`）、震动马达、物理按键、慢充/电池信息
-> - ⏳ **后续研究项**（安卓 `vendor` / `radio` 固件已完整保留在 `/dev/sda26` / `/dev/sda16`）：蓝牙（BCM4375 UART HCI）、4G 蜂窝/通话/短信（Exynos 9820 集成三星闭源 Shannon CP + SIPC5 + ABOX 音频，主线尚无驱动）、摄像头、音频（ABOX + CS47L93）、suspend（已 mask 禁用）
+> **当前硬件实测状态（2026-12-20，内核 `7.2.15-s10e-2`，开机 `6.5s`，`0` failed 服务，`0` 内核 Oops）：[20 / 20 驱动全面打通](driver_list.md) 🎉**
+> - **显示（DECON0 Dual-DSC + S6E3HA9）**：自研 `panel-samsung-s6e3ha9-beyond1` 驱动 + 动态 DSC 接管，原生 `1440×3040 @ 60Hz` QHD+ AMOLED，支持 AOR 亮度调节、PSR 空闲零帧刷新、真实 `SLEEP_IN/SLEEP_OUT + 128B DSC PPS` 开关屏与 `DECON2 DP` 第二 CRTC
+> - **GPU 3D 硬件加速**：Mali-G76 MP12（`panfrost 1.6.0` + Mesa 26.2.4，OpenGL ES 3.1，156–702 MHz DVFS），零拷贝 KMSRO 直出 Phosh 0.54 桌面
+> - **深度休眠（s2idle）与全源唤醒**：`s10e-sleepd` 息屏 5 秒自动进入 `s2idle`（`freeze`），支持电源键、触控双击、充电器、来电/短信、RTC 闹钟与 Wi-Fi WoWLAN 单播唤醒（`IRQ 160 brcmf_host_wake`，实测自动休眠 152.9s 后 SSH 首包秒醒）
+> - **Wi-Fi & 蓝牙**：BCM4375 B1 PCIe 2.4G/5G Wi-Fi（支持休眠保持关联与 WoWLAN 唤醒）+ UART 蓝牙（真实 EFS MAC，BR/EDR + BLE + PipeWire A2DP/HFP）
+> - **4G 蜂窝 / 通话 / 短信**：Shannon S5000AP 基带 + `exynos-cpd` + ModemManager，LTE `rmnet0` 自动拨号（已修复移动场景 APN 被 `'internet'` 覆盖导致拒网/红色感叹号的 Bug），语音/短信/通话音频通路齐全
+> - **音频（扬声器 / 听筒 / 麦克风）**：ABOX + CS47L93 编解码器 + 双 CS35L41 功放 + ALSA UCM2 + PipeWire S32LE + `exynos-callaudiod`
+> - **三摄全栈 + 软 ISP 画质/对焦调优**：后广角主摄 `S5K2L4`（带 AK7374 自动对焦）+ 后超广角 `S5K3P9` + 前置 `S5K3J1`（带 AF）+ 后置闪光灯/手电筒 `white:flash`；自编 `libcamera v0.7.2` 软 ISP（已重写 Bayer Shader 消除彩纹并降噪 4.3×、拉齐 30fps 曝光、校准 AF）并补齐 `S2MPB02 BUCK1/BB1` 解决冷启动单镜头问题
+> - **触控与传感器**：`s6sy761` 触控屏（冷/热重启稳定 + 双击唤醒）；`bcm4775_shub` 传感器中枢（加速度/光线/距离/指南针，`iio-sensor-proxy` 健康运行，已根治上游空指针 Oops）
+> - **视频硬解 / DP / NFC / USB / 电池 / 内存 / 看门狗**：MFC H.264/HEVC/VP9 硬解、USB-C DisplayPort Alt Mode 驱动就绪、S3NRN82 NFC (`nfc0`)、USB 三合一 Gadget（NCM 网卡 + ACM 串口 + FunctionFS ADB `s10-linux`，拔插自愈且关机不卡顿）、MAX77705 充电/电量计/无线充、`reserved_mem_skip` 回收 +497 MiB 内存（可用 **7436 MiB**）、硬件看门狗 + `ramoops` pstore、S2MPS19 RTC、物理按键与震动马达
+>
+> 完整驱动状态明细见 **[driver_list.md](driver_list.md)**；详细技术文档见 **[docs/](docs/)**；一键备份与救砖还原见 **[docs/BACKUP-AND-RESTORE.md](docs/BACKUP-AND-RESTORE.md)**。
 
 ---
 
 ## 一、最终稳定架构（彻底告别嵌套 GPT / blkmap / systemd-boot）
 
 ```text
-S-Boot（三星原厂不可替换，不传 DTB → 必须经 U-Boot 链式引导）
-  └─ boot 分区 (sda14, 55 MiB)：自编 U-Boot (chiffathefox/exynos9820 分支改造)
-       ├─ 内置修改后的 beyond1lte DTB（含 USB peripheral 模式 + simple-framebuffer）
-       ├─ 大字体 64pt TrueType 控制台 + BOOTM_LEN=64M + SUPPORT_RAW_INITRD=y
-       └─ 直读原生 UFS 分区 scsi 0:1c (cache = sda28) 并用 booti 直接引导主线内核
+S-Boot（三星原厂不可替换，初始化 1440×3040 Dual-DSC 显示管线，经 U-Boot 链式引导）
+  └─ boot 分区 (sda14, 55 MiB)：自编 U-Boot (`build/flash/u-boot-fullport.img`)
+       ├─ 内置全栈 beyond1lte DTB（&decon S6E3HA9、Wi-Fi/BT、ABOX 音频、Shannon 4G、三摄+S2MPB02/03、NFC、闪光灯、DP）
+       ├─ 大字体 64pt TrueType 控制台 + BOOTM_LEN=64M + SYS_INIT_SP_BSS_OFFSET=0x100000
+       └─ 直读原生 UFS 分区 scsi 0:1c (cache = sda28) 加载到 0xa8000000 并用 booti 直接引导
             ├─ 首次安装态：存在 /initramfs-rescue.gz → 进救援安装器 → 格式化 sda31 安装 Ubuntu → 删掉安装器重启
-            └─ 最终运行态：仅剩 /vmlinuz → booti root=/dev/sda31 → Ubuntu 26.04.1 LTS + Phosh 0.54
+            └─ 最终运行态：/vmlinuz (Linux 7.2.15-s10e-2) → root=/dev/sda31 + reserved_mem_skip + swiotlb=8192 → Ubuntu 26.04.1 LTS + Phosh 0.54
 ```
 
 ### UFS 分区布局（零改动主板 GPT，完整保留安卓固件分区）
 
 | 分区 | 设备节点 | 大小 | 文件系统 / 用途 | 说明 |
 |---|---|---|---|---|
-| `boot` | `/dev/sda14` | 55 MiB | Android boot img (`u-boot.img`) | 原厂备份在 `build/flash/boot-stock-backup.img` |
-| `recovery` | `/dev/sda15` | 64.5 MiB | LineageOS 19.1 Recovery | 提供 `fastbootd` 与 root `adb` 兜底 |
-| `cache` | `/dev/sda28` (`scsi 0:1c`) | 600 MiB | ext4 (`LABEL=ubuntu-boot`) → `/boot` | 存放 `/vmlinuz`，已在线 `resize2fs` 扩满 |
-| `userdata` | `/dev/sda31` | 111.5 GiB | ext4 (`LABEL=ubuntu-root`) → `/` | Ubuntu 26.04.1 LTS 根分区（可用 ~104 GiB） |
-| `system` / `vendor` / `product` / `radio` | `sda25` / `sda26` / `sda27` / `sda16` | ~6.8 GiB | **原样未动** | 进 Ubuntu 可 `mount -o ro /dev/sda26 /mnt` 直接提取固件 |
+| `boot` | `/dev/sda14` | 55 MiB | Android boot img (`u-boot-fullport.img`) | 原厂备份在 `build/flash/boot-stock-backup.img` |
+| `recovery` | `/dev/sda15` | 64.5 MiB | LineageOS 19.1 Recovery | 提供 `fastbootd` 与 root `adb` 兜底救砖 |
+| `cache` | `/dev/sda28` (`scsi 0:1c`) | 600 MiB | ext4 (`LABEL=ubuntu-boot`) → `/boot` | 存放 `/vmlinuz`（`7.2.15-s10e-2`），已在线扩满 |
+| `userdata` | `/dev/sda31` | 111.5 GiB | ext4 (`LABEL=ubuntu-root`) → `/` | Ubuntu 26.04.1 LTS 根分区（可用 ~90 GiB） |
+| `system` / `vendor` / `product` / `radio` | `sda25` / `sda26` / `sda27` / `sda16` | ~6.8 GiB | **原样未动** | `radio` 供 4G 基带直接加载；`vendor` 供提取三星固件 |
+| `efs` / `sec_efs` / `dtbo` | `sda3` / `sda7` / `sda13` | ~48 MiB | **原样未动**（已备份） | 含原厂 IMEI / MAC / 基带校准与原厂 DTBO |
 | microSD 卡 | `/dev/mmcblk0` | 32 GiB | **原样未动** | 主线 DTS 未接 MMC 控制器，完全不受影响 |
 
 ---
@@ -199,24 +205,86 @@ bootcmd=mw.l 0x19030070 0x1281 1;
    - **修复**：新增 `s6sy761_shutdown()` 在重启/关机前关闭感应并断电；同时在 `s6sy761_power_on()` 未收到 `BOOT_COMPLETE` 时主动执行 `regulator_bulk_disable()` → 延时 100ms → `regulator_bulk_enable()` 硬断电复位并轮询等待启动完成，随后切回 Normal 模式并清事件栈。连续多次热重启实测 100% 正常响应。
 3. **开启 Mali-G76 MC12 GPU 3D 硬件加速（Panfrost）**：
    - **内核**：启用 `CONFIG_DRM_PANFROST=m`（自动选入 `DRM_SCHED=m`、`IOMMU_IO_PGTABLE_LPAE=y`）与 `CONFIG_DEVFREQ_THERMAL=y`，写入 `/etc/modules-load.d/panfrost.conf` 实现开机自动加载。
-   - **实测结果**：`panfrost 1.6.0` 成功驱动 `mali-g76`（12 核，`shader_present=0x770077`），生成 `/dev/dri/renderD128` 与 `100–702 MHz` 12 档 `devfreq`；`eglinfo -B` 报告 **`Mali-G76 MC12 (Panfrost)` / OpenGL 3.1 / OpenGL ES 3.1（Mesa 26.2.4）**；`phoc` 通过 `/dev/dri/renderD128` 硬件合成并输出到 `simpledrm`。
+   - **实测结果**：`panfrost 1.6.0` 成功驱动 `mali-g76`（12 核，`shader_present=0x770077`），生成 `/dev/dri/renderD128` 与 `156–702 MHz` `devfreq`；`eglinfo -B` 报告 **`Mali-G76 MC12 (Panfrost)` / OpenGL 3.1 / OpenGL ES 3.1（Mesa 26.2.4）**。
 
 ---
 
-## 三、日常使用、连接与运维速查
+### 突破 7：全栈内核升级（`7.2.15-s10e-2`）— 音频 / 蓝牙 / 4G 蜂窝 / 三摄软 ISP 调优 / USB 三合一 ADB / 闪光灯 / NFC / 内存回收
+
+> 详细过程、相机画质实测数据与补丁见：[docs/2026-12-20-fullport-audio-camera-usb-bt-fix.md](docs/2026-12-20-fullport-audio-camera-usb-bt-fix.md)（补丁归档于 [patches/camera/](patches/camera/)）
+
+1. **完整移植 `linux-beyond0lte` 外设驱动栈至 `beyond1lte`**：
+   - 将内核加载地址移至 `0xa8000000`（避开 `camera@99000000` 保留内存），并提高 U-Boot `SYS_INIT_SP_BSS_OFFSET=0x100000` 以容纳 67 KB 全功能 DTB；启用 `reserved_mem_skip` 回收 497 MiB 厂商保留内存（可用内存提升至 **7436 MiB**）。
+   - 一次打通 **ABOX + CS47L93 + 双 CS35L41 音频**（ALSA UCM2 + PipeWire S32LE + `exynos-callaudiod`）、**BCM4375 UART 蓝牙**（`BCM4362A2.hcd` + `s10e-bt-addr` 写入真实 EFS MAC）、**Shannon 4G 蜂窝**（`exynos9820-cp` + `exynos-cpd` + ModemManager）、**BCM4775 传感器中枢**、**MFC 视频硬解**、**S2MPB02 后置闪光灯**（`/sys/class/leds/white:flash`）、**S3NRN82 NFC**（`nfc0`）与 **DisplayPort Alt Mode**。
+   - 搭建 **USB 三合一 Gadget**（NCM `usb0` + ACM 串口 + FunctionFS ADB `s10-linux`），部署 `s10-adb-watch` 与 `s10e-usb-watch` 彻底解决拔插 `offline`/掉线问题。
+2. **三摄全栈出图 + `libcamera v0.7.2` 软 ISP 画质与对焦深度调优**：
+   - 内核打通 `s2mpb02` / `s2mpb03`、`csis0..2` 与三颗镜头（后广角 `S5K2L4`+AF、后超广 `S5K3P9`、前置 `S5K3J1`+AF）；同时在 U-Boot DT 补齐 `S2MPB02_BUCK1`（1.3V）与 `S2MPB02_BB`（3.5V）常通供电，彻底修复冷启动/强重启后仅剩单镜头的问题。
+   - 针对初始成片模糊、彩纹、暗光噪点大与对焦不准，对 `libcamera v0.7.2` 做了四项专项修复：重写 `bayer_unpacked.{vert,frag}`（精确纹素中心 + 4×4 四象限双线性合并降噪 **4.3×** + 邻域防拉链钳位）、配置阶段拉齐 30fps `VBLANK`（主摄曝光上限提升 **8×**）、换用均衡 S5K CCM 调校并校准 30fps AF 扫焦节拍（~1.5–2s 对焦完成），WirePlumber 默认首选 `Rear Wide (AF)`。
+
+---
+
+### 突破 8：P3 显示 Dual-DSC 接管（`S6E3HA9`）+ `s2idle` 自动深度休眠与 WoWLAN 唤醒
+
+> 详细寄存器实测、补丁与验证日志见：[docs/2026-12-20-p3-display-dsc-s2idle-fix.md](docs/2026-12-20-p3-display-dsc-s2idle-fix.md)（补丁归档于 [patches/display-sleep/](patches/display-sleep/)）
+
+1. **接管 S10 `S6E3HA9` 1440×3040 Dual-DSC 面板**：
+   - 通过实机 DPU 只读探测确认 SM-G973N 实际为 Samsung `S6E3HA9 (beyond1 A3 S0)` 1440×3040 Dual-DSC 面板。改造 `exynos9820-decon-kms` 动态接管 S-Boot `dpath2=0x0b1` Dual-DSC 管线与 `SysMMU_DPUD0` IOVA 扫描，Phosh 切至**零拷贝 Panfrost KMSRO**（`card2-DSI-2`，`scale=4`）。
+   - 自研 `panel-samsung-s6e3ha9-beyond1` 驱动，支持 AOR 亮度滑块（`/sys/class/backlight/19030000.display-controller.0`）、PSR 静止零帧刷新与真实 `DISPLAY_OFF+SLEEP_IN` ↔ `128B DSC PPS+SLEEP_OUT+DISPLAY_ON` 开关屏零报错恢复。
+2. **启用 `s2idle` 深度休眠并根治三大真机稳定性 Bug**：
+   - 修复上游 `bcm4775-shub` 未初始化 `SHUB_MAG` 等待队列导致的内核空指针 Oops（此前会把 `iio-sensor-proxy` 锁死在 `D` 状态从而阻塞 `s2idle` 冻结）。
+   - 编译启用 `s10e-sleepd.service` + `brcmfmac` `host_wake=gpa0:7` WoWLAN：实测息屏 5 秒后自动进入 `s2idle`（`freeze`），支持电源键、触控双击、充电器、来电/短信、RTC 闹钟与 Wi-Fi 单播包秒级唤醒。
+   - 修复 `exynos-cpd` 注册后未锁定附着 APN 导致移动场景短暂信号盲区被覆盖成 `'internet'` 引发 4G 拒网/红色感叹号的 Bug；给 `usb-gadget.service` 补 `ExecStop` 自动解绑 `g1/UDC` 根治关机 `adbd` 卡顿。
+
+---
+
+## 三、完整系统备份与灾难恢复（一键脚本）
+
+> 完整操作指南与极端救砖流程见：[docs/BACKUP-AND-RESTORE.md](docs/BACKUP-AND-RESTORE.md)
+
+项目内置了免手机临时空间、支持 SHA-256 强校验的流式备份与还原工具（默认备份到 gitignore 忽略的 `backups/` 目录，单次完整系统备份约 **959 MB**，耗时约 **1.5 分钟**）：
+
+```bash
+# 1. 全系统一键备份（U-Boot + Recovery + DTBO + EFS + /boot + Ubuntu 根文件系统）
+./scripts/backup-s10.sh                     # 默认 USB ADB，system 模式（自动防休眠）
+./scripts/backup-s10.sh --mode full         # 额外包含 /root/kernel 内核源码树
+./scripts/backup-s10.sh --ssh root@<手机IP>  # 也支持通过 Wi-Fi SSH 备份
+
+# 2. 灾难恢复：全盘一键无损还原（进 Recovery 模式，确认 adb devices 显示 recovery）
+./scripts/restore-s10.sh backups/latest --all
+adb reboot
+
+# 3. 局部精准回退（不清空用户数据，仅恢复 U-Boot 或内核分区）
+./scripts/restore-s10.sh backups/latest --only boot
+./scripts/restore-s10.sh backups/latest --only kernel
+```
+
+---
+
+## 四、日常使用、连接与运维速查
 
 ### 登录信息
 - **账号密码**：`ubuntu` / `ubuntu`、`root` / `ubuntu`
 - **Phosh 锁屏解锁**：上滑输入 `ubuntu`（数字键盘界面点左下角键盘图标切换字母键盘；也可在设置里改为纯数字密码）
 - **Mac SSH 公钥**：已写入手机 `root` 与 `ubuntu` 的 `~/.ssh/authorized_keys`，支持免密登录
 
-### 1. USB 串口直连（无需配 IP，随时可用）
+### 1. USB ADB 直连（推荐，随时免密进 root shell）
+```bash
+adb devices          # 正常显示 s10-linux    device
+adb shell
+```
+
+### 2. Wi-Fi SSH 直连（支持从 s2idle 深度休眠远程单播唤醒）
+```bash
+ssh root@<手机局域网IP>    # 例如 ssh root@192.168.2.132（即使手机息屏休眠也能首包秒醒）
+```
+
+### 3. USB 串口直连（应急排查）
 ```bash
 screen /dev/cu.usbmodems10_linux3 115200
 # 退出 screen：Ctrl+A → K → Y
 ```
 
-### 2. USB 网卡 + SSH + 共享 Mac 网络
+### 4. USB 网卡 + SSH + 共享 Mac 网络
 ```bash
 # 查看 S10 对应的网卡号（通常为 en6）
 networksetup -listallhardwareports | grep -A1 "Samsung S10"
@@ -230,9 +298,8 @@ sudo sysctl -w net.inet.ip.forwarding=1
 echo "nat on en0 from 172.16.42.0/24 to any -> (en0)" | sudo pfctl -f -
 sudo pfctl -e
 ```
-*(若重启手机后 Mac 侧未立刻枚举出 USB 网卡，热拔插一次 USB 线即可。)*
 
-### 3. 从保留的安卓分区提取固件 / 驱动（后续折腾 WiFi / 4G / 音频）
+### 5. 从保留的安卓分区提取固件 / 驱动
 ```bash
 # 手机 Ubuntu 内直接只读挂载原厂 vendor 分区
 sudo mkdir -p /mnt/android-vendor /mnt/android-system
@@ -243,24 +310,21 @@ ls /mnt/android-vendor/firmware   # 含 bcm4375 蓝牙/WiFi、AP_AUDIO_SLSI、NP
 sudo mount -o ro /dev/sda25 /mnt/android-system
 ```
 
-### 4. 编译与更新 U-Boot（Mac 端）
+### 6. 编译与更新 U-Boot（Mac 端）
 ```bash
 cd ~/PyPro/s10-install-ubuntu/build/uboot/u-boot
-export PATH="$HOME/tools/bash52/bin:/usr/local/opt/make/bin:$PATH"
+export PATH="$HOME/tools/bash52/bin:/usr/local/opt/make/libexec/gnubin:/usr/local/bin:$PATH"
 export OPENSSL3="$(brew --prefix openssl@3)"
 
-# 首次或改 defconfig 时需要重跑 defconfig 并禁用 mkeficapsule：
-# gmake O=../out CROSS_COMPILE=aarch64-linux-musl- HOSTCFLAGS="-I$OPENSSL3/include" HOSTLDFLAGS="-L$OPENSSL3/lib" exynos9820_defconfig
-# sed -i '' 's/^CONFIG_TOOLS_MKEFICAPSULE=.*/# CONFIG_TOOLS_MKEFICAPSULE is not set/' ../out/.config
-
 # 增量编译 + 打包 Android boot 镜像
-gmake O=../out CROSS_COMPILE=aarch64-linux-musl- HOSTCFLAGS="-I$OPENSSL3/include" HOSTLDFLAGS="-L$OPENSSL3/lib" -j8
+make O=../out CROSS_COMPILE=aarch64-linux-musl- \
+  HOSTCFLAGS="-I$OPENSSL3/include" HOSTLDFLAGS="-L$OPENSSL3/lib" -j$(sysctl -n hw.ncpu) all
 cd ~/PyPro/s10-install-ubuntu/build
-python3 -I assets/mkbootimg_lite.py --kernel uboot/out/u-boot.bin --out flash/u-boot.img
+python3 -I assets/mkbootimg_lite.py --kernel uboot/out/u-boot.bin --out flash/u-boot-fullport.img
 ```
-刷入更新：`fastboot flash boot build/flash/u-boot.img`（在 LineageOS Recovery `fastbootd` 下）或 `heimdall flash --BOOT build/flash/u-boot.img`（Download 模式）。
+刷入更新（强烈建议三校验：`ANDROID!` 头 + `dtc` 检查 + `dd` 读回 SHA256 比对）：可在 Ubuntu 内直接 `dd if=u-boot-fullport.img of=/dev/sda14 bs=4096 conv=fsync`，或在 Recovery `fastbootd` 下 `fastboot flash boot build/flash/u-boot-fullport.img`。
 
-### 5. 进入 U-Boot 菜单 / Recovery / 回退安卓
+### 7. 进入 U-Boot 菜单 / Recovery / 回退安卓
 - **进 U-Boot 菜单**：开机黑屏刚亮时**按住音量下键** → 可选 `6. Recovery` 进入 LineageOS Recovery（含 `fastbootd` 与 root `adb`）。
 - **回退原厂安卓**：进 Download 模式执行：
   ```bash
@@ -270,41 +334,48 @@ python3 -I assets/mkbootimg_lite.py --kernel uboot/out/u-boot.bin --out flash/u-
 
 ---
 
-## 四、关键目录结构
+## 五、关键目录结构
 
 ```text
-build/
-├── flash/
-│   ├── boot-stock-backup.img   原厂 boot 备份（回退安卓命根子，勿删！）
-│   ├── recovery.img            LineageOS 19.1 Recovery（提供 fastbootd + root adb）
-│   ├── u-boot.img              自编 U-Boot（大字体 + 64M BOOTM + raw initrd + USB peripheral DTB）
-│   ├── boot-cache.img          144 MiB ext4 /boot 镜像（刷入 cache 分区 sda28）
-│   ├── initramfs-rescue.gz     精简 busybox-static 救援 initramfs（693 KB）
-│   ├── staging-payload.tar.gz  安装载荷（ubuntu-base + 147 debs + 7.2 modules + overlay）
-│   ├── ubuntu-base.tar.gz      Ubuntu 26.04.1 LTS arm64 base rootfs
-│   └── debs/                   147 个离线基础 deb 闭包
-├── assets/
-│   ├── vmlinuz                 Nura/pmOS 主线内核 7.2.0-rc2 (35.1 MiB ARM64 Image)
-│   ├── rootfs/                 rootfs overlay（usb-gadget、networkd、sshd、fstab、TUNA 源）
-│   └── mkbootimg_lite.py       Android boot v0 打包器
-├── rescue/init                 主线内核救援安装器（直读 sda28、格式化 sda31、安装配置并自清理）
-├── build-rescue.sh             构建 initramfs-rescue.gz + staging-payload.tar.gz
-├── Heimdall/build/bin/heimdall 本机编译的 Heimdall v1.4.2
-└── uboot/                      chiffathefox/u-boot (exynos9820) 源码与编译输出
+s10-install-ubuntu/
+├── driver_list.md              20 / 20 硬件驱动适配总表
+├── docs/
+│   ├── BACKUP-AND-RESTORE.md                       完整系统备份与灾难恢复指南
+│   ├── 2026-12-20-p3-display-dsc-s2idle-fix.md     P3 显示 Dual-DSC、s2idle 休眠与稳定性修复详录
+│   ├── 2026-12-20-fullport-audio-camera-usb-bt-fix.md 音频/三摄软 ISP/蓝牙/USB/4G 全栈适配详录
+│   └── 2026-12-20-wifi-touch-panfrost-fix.md       Wi-Fi/触控热重启/Panfrost GPU 修复记录
+├── scripts/
+│   ├── backup-s10.sh           全系统流式备份脚本（ADB/SSH、自动防休眠、SHA256 校验）
+│   └── restore-s10.sh          裸机/局部一键还原脚本（强制 SHA256 校验、流式解压写入）
+├── patches/
+│   ├── fix-s6sy761-warm-reboot.patch   主线触摸屏热重启失灵修复补丁
+│   ├── camera/                         libcamera v0.7.2 画质/对焦补丁、S5K 调校 YAML、WirePlumber 规则
+│   └── display-sleep/                  DECON Dual-DSC 补丁、S6E3HA9 驱动、bcm4775 Oops 修复、4G APN 修复、s10e-sleepd 配置
+├── backups/                    本机系统备份存放目录（已 gitignore）
+└── build/
+    ├── flash/
+    │   ├── boot-stock-backup.img       原厂 boot 备份（回退安卓命根子，勿删！）
+    │   ├── recovery.img                LineageOS 19.1 Recovery（提供 fastbootd + root adb）
+    │   └── u-boot-fullport.img         全功能 U-Boot + beyond1lte DTB（刷入 /dev/sda14）
+    ├── assets/                         打包脚本与 rootfs overlay
+    ├── rescue/init                     主线内核救援安装器
+    ├── Heimdall/build/bin/heimdall     本机编译的 Heimdall v1.4.2
+    └── uboot/                          chiffathefox/u-boot (exynos9820) 源码与编译输出
 ```
 
 ---
 
-## 五、常见坑速查表
+## 六、常见坑速查表
 
 | 症状 | 根因 | 解法 |
 |---|---|---|
 | U-Boot 报 `No partition table` / 嵌套分区找不到 | 旧方案 `userdata` 内嵌 GPT + 主线内核不扫嵌套分区 | 改用原生 UFS 分区 `cache` (`sda28`=`scsi 0:1c`) 做 `/boot`、`userdata` (`sda31`) 直接做 `/` |
-| U-Boot 无法引导 35 MiB 内核或 raw initramfs | `CONFIG_SYS_BOOTM_LEN=32M` 不足、未开 `SUPPORT_RAW_INITRD`、加载地址撞上 `reserved-memory` | `BOOTM_LEN=0x4000000` + `SUPPORT_RAW_INITRD=y` + 加载至 `0x99000000`/`0xa0000000` |
-| Heimdall 刷大分区后出韩文绿色感叹号 | `EndSession` 未确认导致更新标志位残留且 `CACHE` 未提交 | 单刷 1 MB `heimdall flash --BOOT u-boot.img` 清标志；大分区一律走 LineageOS Recovery `fastbootd` |
+| U-Boot 无法引导大内核或报 BSS/加载地址异常 | `BOOTM_LEN` 不足、`SYS_INIT_SP_BSS_OFFSET` 小于 68 KB DTB、或 `0x99000000` 撞上 `camera@99000000` 保留内存 | `BOOTM_LEN=0x4000000`、`SYS_INIT_SP_BSS_OFFSET=0x100000`、内核加载至 `0xa8000000` |
+| Heimdall 刷大分区后出韩文绿色感叹号 | `EndSession` 未确认导致更新标志位残留且 `CACHE` 未提交 | 单刷 1 MB `heimdall flash --BOOT u-boot-fullport.img` 清标志；大分区一律走 Recovery `fastbootd` 或 `restore-s10.sh` |
 | 主线内核 `Failed to execute /init (error -2)` 循环重启 | initramfs cpio 漏打 `bin` 目录项 | 用 `find . -mindepth 1` 完整打目录并建 `bin/sh -> busybox`，shebang 用 `#!/bin/sh` |
-| 进 Ubuntu 后 Mac 识别不到 USB 网卡/串口 | DTS 缺 `dr_mode = "peripheral"`；或脚本缺 `+x` / `bmAttributes` 路径错 / 需热拔插 | 补全 DTS `dr_mode`、修正 `usb-gadget-setup.sh` 权限与路径；开机后热拔插一次 USB 线 |
-| `ssh.service` 启动失败 | 离线装 `openssh-server` 未生成 `/etc/ssh/sshd_config` 与 `/run/sshd` | 手动写入 `/etc/ssh/sshd_config` 并 `mkdir -p /run/sshd` |
-| 触摸屏无响应（热重启或改 DT 后） | ① U-Boot `ap2apm_mailbox` 缺 `"google,gs101-mbox"` 导致 PMIC `ldo19m`/`ldo27m` 未起；② 主线 `s6sy761` 无 `.shutdown` 且未断电复位 | ① `exynos9820.dtsi` 保留 `"google,gs101-mbox"`；② 内核打入 [fix-s6sy761-warm-reboot.patch](patches/fix-s6sy761-warm-reboot.patch) 后热重启已彻底根治 |
-| Wi-Fi `wlp1s0` 在 NetworkManager 显示 `unavailable` | 最小化 Ubuntu rootfs 未安装 `wpasupplicant` | `apt-get install -y wpasupplicant wireless-regdb iw rfkill` 并重启 `NetworkManager` |
-| Phosh 桌面元素过小或黑屏卡顿 | 1440×3040 高分屏默认 scale=1；或未开 Panfrost GPU 加速 | `phoc.ini` 设 `scale = 4`；内核启用 `CONFIG_DRM_PANFROST=m`，`s10.conf` 设 `WLR_RENDERER=gles2` + `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128` |
+| 触摸屏无响应（热重启或改 DT 后） | ① U-Boot `ap2apm_mailbox` 缺 `"google,gs101-mbox"` 导致 PMIC `ldo19m`/`ldo27m` 未起；② 主线 `s6sy761` 无 `.shutdown` 且未断电复位 | ① `exynos9820.dtsi` 保留 `"google,gs101-mbox"`；② 内核打入 [fix-s6sy761-warm-reboot.patch](patches/fix-s6sy761-warm-reboot.patch) |
+| 强重启（冷启动）后相机只剩 1 颗镜头 | 冷复位后 `S2MPB02` 硬件默认关闭总输入电源 `BUCK1` (1.3V) 与 `BB1` (3.5V) | 在 `exynos9820-beyond1lte.dts` 补全 `S2MPB02_BUCK1` 与 `S2MPB02_BB`（`regulator-always-on; regulator-boot-on;`） |
+| 4G 移动场景长时间无信号且顶栏红感叹号 | `exynos-cpd` 注册成功后未锁定附着 APN，信号短暂中断超 30s 会下发 `'internet'` 覆盖 `'3gnet'` 引发拒网 | 打入 [exynos-cpd-lock-apn.patch](patches/display-sleep/exynos-cpd-lock-apn.patch) 注册后锁定有效 APN |
+| `s2idle` 休眠卡 20s 失败（`iio-sensor-proxy` 卡 D 状态） | 上游 `bcm4775-shub` 中 `SHUB_MAG` 延迟注册前 `type==0==SENSOR_ACCEL` 且未初始化 `wait` 队列导致持锁 Oops | 打入 [bcm4775-shub-fix-null-waitq.patch](patches/display-sleep/bcm4775-shub-fix-null-waitq.patch) 预初始化所有槽位 |
+| 关机/重启卡死在 `Stopping adbd.service` (`dwc3 ep4in`) | `usb-gadget.service` 关机时未先解绑 `g1/UDC` 就向 `adbd` 发 `SIGTERM` | 在 [usb-gadget.service](patches/display-sleep/usb-gadget.service) 增加 `ExecStop` 自动清空 `g1/UDC` |
+| Phosh 桌面元素过小或黑屏卡顿 | 1440×3040 高分屏默认 `scale=1`；或未配好 `DSI-2` 输出 | [phoc.ini](patches/display-sleep/phoc.ini) 为 `DSI-1`/`DSI-2`/`Unknown-1` 设 `1440x3040` `scale = 4`，使用零拷贝 Panfrost KMSRO |
