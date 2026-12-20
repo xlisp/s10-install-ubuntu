@@ -2,4 +2,6 @@ build/flash/boot-stock-backup.img
 *.img
 *.gz
 *.dmg
+*.zst
+backups/
 build/kernel-src/
