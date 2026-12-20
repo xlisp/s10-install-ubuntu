@@ -1,0 +1,12 @@
+config EXYNOS9820_CP
+	tristate "Exynos 9820 CP (S5000AP modem) boot and control"
+	depends on ARCH_EXYNOS || COMPILE_TEST
+	depends on HAVE_ARM_SMCCC
+	depends on WWAN
+	select MFD_SYSCON
+	help
+	  Boots and controls the Shannon modem built into the Exynos 9820
+	  (Galaxy S10e/S10/S10+): loads the images the EL3 monitor
+	  verifies from the radio partition, releases the CP from reset,
+	  and exposes /dev/umts_boot0, umts_ipc0/1, umts_rfs0, rmnet0 and
+	  a WWAN AT port. Say M to build as a module (exynos9820-cp).

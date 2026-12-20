@@ -1845,6 +1845,8 @@ CONFIG_BLK_DEV_RAM_SIZE=8192
 # CONFIG_MISC_RP1 is not set
 # end of Misc devices
 
+CONFIG_EXYNOS9820_CP=m
+
 #
 # SCSI device support
 #
@@ -2427,7 +2429,11 @@ CONFIG_WLAN_VENDOR_QUANTENNA=y
 #
 # Wireless WAN
 #
-# CONFIG_WWAN is not set
+CONFIG_WWAN=m
+CONFIG_WWAN_DEBUGFS=y
+# CONFIG_WWAN_HWSIM is not set
+# CONFIG_IOSM is not set
+# CONFIG_MTK_T7XX is not set
 # end of Wireless WAN
 
 # CONFIG_VMXNET3 is not set

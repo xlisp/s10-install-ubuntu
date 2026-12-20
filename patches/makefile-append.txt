@@ -1,0 +1,1 @@
+obj-$(CONFIG_EXYNOS9820_CP)	+= exynos9820-cp.o
