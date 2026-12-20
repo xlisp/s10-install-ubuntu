@@ -1,0 +1,29 @@
+# SPDX-License-Identifier: CC0-1.0
+# Samsung Galaxy S10 (beyond1lte) s5k3j1, front camera, AK7374 AF.
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 2800
+          ccm: [ 1.45, -0.25, -0.20,
+                -0.22,  1.44, -0.22,
+                -0.16, -0.38,  1.54 ]
+        - ct: 4000
+          ccm: [ 1.48, -0.30, -0.18,
+                -0.23,  1.43, -0.20,
+                -0.12, -0.32,  1.44 ]
+        - ct: 6500
+          ccm: [ 1.44, -0.30, -0.14,
+                -0.20,  1.42, -0.22,
+                -0.10, -0.26,  1.36 ]
+  - Adjust:
+  - Agc:
+  - Af:
+      maxDioptres: 10.0
+      coarseStep: 40
+...

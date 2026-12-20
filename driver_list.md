@@ -44,5 +44,8 @@
 
 ## 剩余待办
 
-1. **P3 显示接管 & 挂起（Display DECON DSC + Suspend）**：给 `decon-kms` 实现 Exynos 9820 DSC 支持以接管 S10 `S6E3FA7 davinci1` 面板背光/开关屏，再启用 `s2idle`（`s10e-sleepd`）。
-2. **可选增强 — S10 第 4 颗长焦（`S5K3M3`）**：为 `s5k3p9.c` 补 `S5K3M3` 模式表并在 `csis2` 引入 `gpg4-3` MIPI mux 切换。
+> 详细修复过程、实测数据、补丁归档（`patches/camera/`）与后续优化路线图见：[docs/2026-12-20-fullport-audio-camera-usb-bt-fix.md](docs/2026-12-20-fullport-audio-camera-usb-bt-fix.md)
+
+1. **相机进阶优化（低风险）**：修复 Snapshot 成片 90° 方向/EXIF 标签、合入 PipeWire `framerate.patch`（支持 MFC 硬件编码录像）、实测标定 S10 `AK7374` AF 曲线（`scanMin`）、验证 `S5K2L4` 12MP 全画幅与 F1.5 光圈切换。
+2. **P3 显示接管 & 挂起（Display DECON DSC + Suspend）**：给 `decon-kms` 实现 Exynos 9820 DSC 支持以接管 S10 `S6E3FA7 davinci1` 面板背光/开关屏，再启用 `s2idle`（`s10e-sleepd`）。
+3. **可选增强 — S10 第 4 颗长焦（`S5K3M3`）**：为 `s5k3p9.c` 补 `S5K3M3` 模式表并在 `csis2` 引入 `gpg4-3` MIPI mux 切换。
