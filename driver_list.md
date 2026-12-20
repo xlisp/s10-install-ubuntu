@@ -5,7 +5,7 @@
 > **开机耗时实测**：`969ms (kernel) + 5.106s (userspace) = 6.076s`（`0` 个 failed 服务）
 > **对比基线**：`pulpoff/linux-beyond0lte` (Galaxy S10e)
 
-## What works（S10 实测状态总表：18 / 20 已打通）
+## What works（S10 实测状态总表：18 / 20 已全面打通）
 
 | Part | Upstream (S10e) Reference | S10 当前状态 | 实测详情 / 待办 |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@
 | **Sound** | CS47L93 codec + CS35L41 amps + ABOX (media + voice call) | ✅ 已修复 | 声卡 `0 [S10e]`（ABOX + CS47L93 + 双 CS35L41）+ `alsa-ucm-conf` + UCM2 + WirePlumber S32LE + `exynos-callaudio`/`exynos-callaudiod`；PipeWire 已出 `Built-in Audio Speaker` 与 `Internal Microphones` 且播放无报错 |
 | **Modem** | Shannon CP from `radio` partition, voice/SMS/LTE (`rmnet0`) | ✅ 已修复 | `exynos9820-cp` + `exynos-cpd` + ModemManager，LTE `rmnet0` 自动拨号拿 IP，短信/数据/通话音频通路齐全 |
 | **Sensors** | accelerometer, ambient light, proximity, compass via BCM4775 | ✅ 已修复 | `bcm4775_shub` 固件 `545126` 运行中，`iio:device0..2`（accel/light/prox）+ `iio-sensor-proxy` `active` |
-| **Cameras** | rear wide S5K2L4 + AK7375 AF, ultra-wide S5K3P9, front S5K3J1 (+ S10 tele S5K3M5) | ✅ 内核 3 摄已通（待配 libcamera + S10 长焦） | `s2mpb02` + `s2mpb03` PMIC、`csis0..2`（`/dev/media0..2`, `/dev/video2..4`, `/dev/v4l-subdev0..4`）、后广角 `S5K2L4 (0x20c4)` + `AK7374`、后超广 `S5K3P9 (0x3109)`、前置 `S5K3J1 (0x30a1)` + `AK7374` 均已成功 probe；待补用户态 libcamera 软 ISP 与第 4 颗长焦 `S5K3M5` DT |
+| **Cameras** | rear wide S5K2L4 + AK7375 AF, ultra-wide S5K3P9, front S5K3J1 | ✅ 三摄全栈出图（桌面相机可用） | 内核 `s2mpb02`+`s2mpb03`、`csis0..2`、后广角 `S5K2L4`+AF、后超广 `S5K3P9`、前置 `S5K3J1`+AF 全通；已编译安装 `libcamera v0.7.2` + `libcamera-0.7.2-s10e.patch` + 3 份调校 YAML + `LIBCAMERA_SOFTISP_MODE=gpu`（Mali-G76 Panfrost 软 ISP）+ `libspa-0.2-libcamera` + `gnome-snapshot`；实测 3 颗摄像头 `cam -c 1/2/3` 全部成功出帧，PipeWire 已暴露 3 路相机（见下方第 4 颗长焦硬件调研） |
 | **Video** | MFC hardware decode: H.264, HEVC, VP9 | ✅ 已修复 | `s5p-mfc` 已注册 `/dev/video0`（`s5p-mfc-dec`）与 `/dev/video1`（`s5p-mfc-enc`） |
 | **DisplayPort** | USB-C DP alt mode to HDMI docks (1080p60/120 + audio + CEC) | ✅ 驱动就绪（未插扩展坞实测） | `exynos9820-dp 130b0000.displayport`（`version 01040002`）已正常 probe |
 | **USB** | device mode, host mode, USB 3 SuperSpeed, MAX77705 Type-C orientation | ✅ 已修复 | `dwc3` + MAX77705 Type-C（`port0`），三合一 gadget（NCM `usb0` + ACM 串口 + FunctionFS ADB `s10-linux`），已部署 `s10-adb-watch` 与 `s10e-usb-watch` 根治拔插 `offline`/掉线，且移除了 `console=ttyGS0`（`gs_close` 警告归零） |
@@ -32,7 +32,17 @@
 
 ---
 
+## S10 第 4 颗长焦摄像头实测硬件调研（来自本机原厂 `/dev/sda13` DTBO）
+
+从 SM-G973N 原厂 `dtbo` 反编译确认，S10 第 4 颗长焦的真实硬件拓扑如下（与早先推测的 `S5K3M5` 不同）：
+- **实际传感器**：**`S5K3M3`**（`fimc-is-3m3@2D`，`compatible = "samsung,exynos5-fimc-is-cis-3m3"`，`rev_reg = 0xa301`），而非 `S5K3M5`（`0x30d5`）；
+- **I2C 与引脚**：`hsi2c_19` 地址 `0x2d`、`gpio_reset = <&gpg3 0>`、`gpio_ois_reset = <&gpg0 6>`、`mclk_ch = 0`（与 `S5K2L4` 共用 `cam_mclk0`）；
+- **供电**：`s2mpb02` `ldo3` (`VDDD_1.05V_SUB`) / `ldo7` (`VDDIO_1.8V_SUB`) / `ldo11` (`VDDA_2.8V_SUB`) / `ldo12` (`VDDAF_2.8V_SUB`)；
+- **关键约束（MIPI 硬件复用）**：通过 **`gpio_subcam_sel = <&gpg4 3>`** 与前置 `S5K3J1` 共用同一个 **`csis2`** 通道（当前默认电平路由给前置 `S5K3J1`）。要启用第 4 颗长焦，需：① 在 `s5k3p9.c` 新增 `S5K3M3` 寄存器模式表；② 给 `csis2` + `gpg4-3` 增加 `video-mux` / MIPI 切换支持（避免影响已正常出图的前置 `S5K3J1`）。
+
+---
+
 ## 剩余待办
 
-1. **P5 相机用户态 & 第 4 颗长焦**：安装/编译 `libcamera` 软 ISP + `mobian/camera/tuning` 调校文件让 Phosh 相机应用（Snapshot）直接拍照录像；并参考 S10 下游 DT 补齐第 4 颗长焦摄像头 `S5K3M5` 节点。
-2. **P3 显示接管 & 挂起（Display DECON DSC + Suspend）**：给 `decon-kms` 实现 Exynos 9820 DSC 支持以接管 S10 `S6E3FA7 davinci1` 面板背光/开关屏，再启用 `s2idle`（`s10e-sleepd`）。
+1. **P3 显示接管 & 挂起（Display DECON DSC + Suspend）**：给 `decon-kms` 实现 Exynos 9820 DSC 支持以接管 S10 `S6E3FA7 davinci1` 面板背光/开关屏，再启用 `s2idle`（`s10e-sleepd`）。
+2. **可选增强 — S10 第 4 颗长焦（`S5K3M3`）**：为 `s5k3p9.c` 补 `S5K3M3` 模式表并在 `csis2` 引入 `gpg4-3` MIPI mux 切换。
