@@ -171,7 +171,7 @@ SEC_EFS_DEV="/dev/sda7"
 META
 ' > "$DEST/metadata.env"
 
-remote_inhibit 'dpkg-query -W -f="${Package}\t${Version}\n" 2>/dev/null || true' > "$DEST/dpkg-packages.txt"
+remote_inhibit 'dpkg-query -W 2>/dev/null || true' > "$DEST/dpkg-packages.txt"
 
 # 2. Backup critical raw partitions
 echo "==> [2/4] Backing up raw partitions..."
