@@ -89,3 +89,54 @@ P5 相机案头完成：`s5k3p9.c` 是家族驱动（含 s5k3j1/s5k2l4 模式表
 构建完成通知到达后：装模块 → 换 vmlinuz（旧内核备份）→ 三重校验刷 u-boot-fullport.img → 重启 → 逐项验证 P1 回归 + P2 全部功能。
 ```
 
+=> now:
+
+```
+旧监视器在换班间隙误报（gmake 进程短暂消失）。确认新构建还在跑、新监视器还活着：
+
+已执行 1 命令
+新构建也失败了。看第二段完整日志找新错误：
+
+已执行 1 命令
+第二波错误：modpost（模块必需工具）缺 <byteswap.h>（又一个 glibc 头）。继续从 musl 抽头文件补 shim（byteswap.h + 顺手把 endian.h 也备上）：
+
+已执行 1 命令
+hash.h/list.h 那些是内核内部头（kbuild 自己带 -I 路径，虚警）——真正的缺口就是 byteswap.h 和 elf.h，都补上了。重启构建：
+
+已执行 2 命令
+musl 的 byteswap.h 牵出 features.h 依赖链——直接换成 5 行的编译器内建版，无任何依赖：
+
+已执行 2 命令
+file2alias 在 uuid->b 上炸了——典型的 macOS SDK uuid_t 类型污染（Apple 的 uuid_t 是数组不是结构体）。看完整错误链定位泄漏源：
+
+已执行 4 命令
+uuid_t 内核定义没问题——是哪来的 Apple typedef 污染？看这次构建错误块的开头（不是尾部）：
+
+已执行 1 命令
+完整病理搞清了：musl elf.h → SDK stdint.h → sys/_types/_uuid_t.h 提前把 uuid_t 定义成了 Apple 数组型，跟内核的结构体型冲突。对策：查 Apple 的守卫宏名，用 -D 掐掉它：
+
+已执行 1 命令
+守卫宏 _UUID_T 确认，shim 也已是精简版。加 -D_UUID_T 重启：
+
+已执行 2 命令
+两条线索都清楚了：全局 -D_UUID_T 会弄坏 fixdep 的 unistd.h；而 file2alias 自己显式包含了 <stdint.h>，macOS 的 stdint.h 必然拖进 Apple 的 uuid_t。精准修复：① shim elf.h 自包含（不拉 stdint）② 只给 file2alias 这一个文件加 -D_UUID_T（kbuild 支持命令行逐文件覆盖）：
+
+已执行 3 命令
+变量名可能不带目录（target-stem=file2alias）。验证错误模式并改用短名重试：
+
+已执行 1 命令
+机制生效（elf.h 已找到）——只是 per-target 变量名要用短 stem。修正重跑：
+
+已执行 1 命令
+手机端 -j2 构建完成了（监视器刚触发）！查它的结果 + Mac 端最新失败原因：
+
+已查阅 1 项，已执行 1 命令
+手机端构建成功！（EXIT 0，Image 39.5MB，06:29 出炉）
+Mac 交叉编译路径已探到 90%（差一个 file2alias 的 macOS 私有类型冲突），但没必要继续折腾——手机 Image 是全量正确版（含触摸修复、glibc 原生工具链零 hack）。立即进入部署链：
+
+已执行 1 命令
+模块就位（7.2.15-s10e-2，458 个 .ko.zst，cp/wwan 都在）。换内核 + 备份/刷 u-boot：
+
+已执行 1 命令
+三重校验全过。重启进入新内核 + 新 DT：
+```
