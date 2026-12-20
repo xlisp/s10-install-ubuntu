@@ -1,0 +1,21 @@
+--- /usr/local/sbin/exynos-cpd.orig	2026-12-20 12:48:10.280796886 +0000
++++ /usr/local/sbin/exynos-cpd	2026-12-20 12:48:10.323854305 +0000
+@@ -455,6 +455,8 @@
+         walk the candidates 30 s apart. Data is a separate step after this."""
+         st, now = self.st, time.time()
+         if any(self.stat_at(st[k][0]) in (1, 5) for k in ('cs', 'ps')):     # registered
++            if self.apns:
++                self.apns = []   # lock in working attach APN; never clobber after a brief drop
+             self.apn_at = now + 30
+             return
+         if not st['imsi'] or self.calls:
+@@ -1065,7 +1067,8 @@
+                             if any(u.get('type') == 'internet' for u in a.iter('usage'))][:1]
+     except Exception as e:
+         log('provider DB: %r' % e)
+-    out.append('internet')
++    if not out:
++        out.append('internet')
+     return [x for i, x in enumerate(out) if x and x not in out[:i]]
+ 
+ 

@@ -1,0 +1,104 @@
+--- drivers/gpu/drm/tiny/exynos9820-decon-kms.c.orig	2026-12-20 10:26:11.739841651 +0000
++++ drivers/gpu/drm/tiny/exynos9820-decon-kms.c	2026-12-20 10:26:11.785498677 +0000
+@@ -187,6 +187,8 @@
+ 	u32 boot_base;
+ 	u32 boot_in_con;
+ 	u32 boot_src_size;
++	u32 width;
++	u32 height;
+ };
+ 
+ static bool psr = true;
+@@ -290,6 +292,7 @@
+ 			    struct drm_plane_state *plane_state,
+ 			    struct drm_crtc_state *crtc_state)
+ {
++	struct decon_kms *dk = to_decon(pipe->crtc.dev);
+ 	struct drm_framebuffer *fb = plane_state->fb;
+ 	int ret;
+ 
+@@ -302,7 +305,7 @@
+ 
+ 	/* full-screen, unpanned, stride a whole number of pixels */
+ 	if (plane_state->src.x1 || plane_state->src.y1 ||
+-	    fb->width < S10E_WIDTH || fb->height < S10E_HEIGHT ||
++	    fb->width < dk->width || fb->height < dk->height ||
+ 	    fb->pitches[0] % 4 || fb->pitches[0] / 4 > 0xffff)
+ 		return -EINVAL;
+ 
+@@ -327,7 +330,7 @@
+ 		decon_scanout(dk, lower_32_bits(addr),
+ 			      (dk->boot_in_con & ~IDMA_IMG_FORMAT) |
+ 			      FIELD_PREP(IDMA_IMG_FORMAT, fmt),
+-			      (S10E_HEIGHT << 16) | (fb->pitches[0] / 4));
++			      (dk->height << 16) | (fb->pitches[0] / 4));
+ 	}
+ 	/* a damage-only commit (DirtyFB, fbdev) changes pixels in place */
+ 	decon_trig_kick(dk, 2);
+@@ -373,7 +376,7 @@
+ 	 * The panel cannot be switched off yet (no DSI driver), so "off" is
+ 	 * black, which on OLED is pixels off.
+ 	 */
+-	memset(dk->boot_fb, 0, S10E_WIDTH * S10E_HEIGHT * 4);
++	memset(dk->boot_fb, 0, dk->width * dk->height * 4);
+ 	wmb();
+ 	decon_scanout(dk, dk->boot_base, dk->boot_in_con, dk->boot_src_size);
+ 	decon_trig_kick(dk, 2);
+@@ -1093,19 +1096,27 @@
+ 		return -ENODEV;
+ 	}
+ 
+-	dk->boot_in_con = readl(dk->idma + IDMA_IN_CON);
+-	dk->boot_src_size = readl(dk->idma + IDMA_SRC_SIZE);
+-	dk->boot_base = readl(dk->idma + IDMA_IN_BASE_ADDR_Y);
+-	if (readl(dk->decon + DECON_BLENDER_BG_IMAGE_SIZE_0) != S10E_SIZE_REG ||
+-	    readl(dk->idma + IDMA_IMG_SIZE) != S10E_SIZE_REG ||
+-	    FIELD_GET(IDMA_IMG_FORMAT, dk->boot_in_con) != IDMA_FMT_ARGB8888) {
+-		dev_err(dev, "unexpected boot scanout (IN_CON 0x%08x)\n",
+-			dk->boot_in_con);
+-		return -ENODEV;
++	{
++		u32 bg_size = readl(dk->decon + DECON_BLENDER_BG_IMAGE_SIZE_0);
++		u32 img_size = readl(dk->idma + IDMA_IMG_SIZE);
++		u32 dpath2 = readl(dk->decon + DECON_DATA_PATH_CONTROL_2);
++
++		dk->width = bg_size & 0x3fff;
++		dk->height = (bg_size >> 16) & 0x3fff;
++		dk->boot_in_con = readl(dk->idma + IDMA_IN_CON);
++		dk->boot_src_size = readl(dk->idma + IDMA_SRC_SIZE);
++		dk->boot_base = readl(dk->idma + IDMA_IN_BASE_ADDR_Y);
++		if (!dk->width || !dk->height || dk->width > 4096 || dk->height > 4096 ||
++		    img_size != bg_size ||
++		    FIELD_GET(IDMA_IMG_FORMAT, dk->boot_in_con) != IDMA_FMT_ARGB8888) {
++			dev_err(dev, "unexpected boot scanout (bg 0x%08x img 0x%08x IN_CON 0x%08x)\n",
++				bg_size, img_size, dk->boot_in_con);
++			return -ENODEV;
++		}
++		dev_info(dev, "taking over window %u, GF0 %ux%u at 0x%08x (dpath2=0x%03x%s)\n",
++			 dk->win, dk->width, dk->height, dk->boot_base, dpath2 & 0xfff,
++			 (dpath2 & 0xf0) ? " DSC" : "");
+ 	}
+-
+-	dev_info(dev, "taking over window %u, GF0 at 0x%08x\n", dk->win,
+-		 dk->boot_base);
+ 	return 0;
+ }
+ 
+@@ -1758,7 +1769,7 @@
+ 
+ 	/* evict simpledrm from S-Boot's framebuffer */
+ 	ret = aperture_remove_conflicting_devices(dk->boot_base,
+-						  S10E_WIDTH * S10E_HEIGHT * 4,
++						  dk->width * dk->height * 4,
+ 						  decon_driver.name);
+ 	if (ret)
+ 		return ret;
+@@ -1863,7 +1874,7 @@
+ 		return ret;
+ 
+ 	dk->boot_fb = devm_memremap(dev, dk->boot_base,
+-				    S10E_WIDTH * S10E_HEIGHT * 4, MEMREMAP_WC);
++				    dk->width * dk->height * 4, MEMREMAP_WC);
+ 	if (IS_ERR(dk->boot_fb))
+ 		return PTR_ERR(dk->boot_fb);
+ 

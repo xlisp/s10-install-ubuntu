@@ -1,0 +1,14 @@
+[Unit]
+Description=USB Gadget (NCM network + ACM serial + ADB)
+After=systemd-modules-load.service local-fs.target adbd.service
+Wants=adbd.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/usb-gadget-setup.sh
+ExecStop=/bin/sh -c "echo \"\" > /sys/kernel/config/usb_gadget/g1/UDC 2>/dev/null || true"
+RemainAfterExit=yes
+TimeoutStopSec=5
+
+[Install]
+WantedBy=multi-user.target

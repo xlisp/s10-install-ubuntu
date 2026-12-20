@@ -1,0 +1,22 @@
+--- drivers/iio/common/bcm4775_shub/bcm4775-shub.c.orig	2026-12-20 10:53:52.859643335 +0000
++++ drivers/iio/common/bcm4775_shub/bcm4775-shub.c	2026-12-20 10:53:52.905903856 +0000
+@@ -727,7 +727,7 @@
+ 	for (i = 0; i < SHUB_NSENS; i++) {
+ 		struct shub_sensor *s = &h->sens[i];
+ 
+-		if (s->type != type)
++		if (!s->indio || s->type != type)
+ 			continue;
+ 		memcpy(s->data, d, min_t(unsigned int, n, sizeof(s->data)));
+ 		s->have_sample = true;
+@@ -2137,6 +2137,10 @@
+ 	INIT_LIST_HEAD(&h->pending);
+ 	init_waitqueue_head(&h->kick);
+ 	init_completion(&h->booted);
++	for (ret = 0; ret < SHUB_NSENS; ret++) {
++		h->sens[ret].type = 0xff;
++		init_waitqueue_head(&h->sens[ret].wait);
++	}
+ 	spin_lock_init(&h->q_lock);
+ 	INIT_DELAYED_WORK(&h->idle_work, shub_idle_work);
+ 	INIT_WORK(&h->compass_work, shub_compass_work);

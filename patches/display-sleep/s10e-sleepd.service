@@ -1,0 +1,11 @@
+[Unit]
+Description=Sleep when the screen is off (Galaxy S10)
+After=dbus.service systemd-logind.service
+
+[Service]
+ExecStart=/usr/local/sbin/s10e-sleepd
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
