@@ -186,6 +186,8 @@ bootcmd=mw.l 0x19030070 0x1281 1;
 
 ### 突破 6：打通 Wi-Fi（BCM4375）、根治 `s6sy761` 热重启触摸失灵、开启 Mali-G76 GPU 硬件加速（Panfrost）
 
+> 完整代码 diff、内核配置变更与每一步复现命令见：[docs/2026-12-20-wifi-touch-panfrost-fix.md](docs/2026-12-20-wifi-touch-panfrost-fix.md)
+
 2026-12-20 一次性打通了三大关键体验项：
 
 1. **Wi-Fi（BCM4375 over PCIe Gen2 x1）**：
