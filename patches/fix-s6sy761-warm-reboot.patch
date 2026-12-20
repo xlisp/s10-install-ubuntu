@@ -1,0 +1,134 @@
+diff --git a/drivers/input/touchscreen/s6sy761.c b/drivers/input/touchscreen/s6sy761.c
+index e62d3181f..02e719ffc 100644
+--- a/drivers/input/touchscreen/s6sy761.c
++++ b/drivers/input/touchscreen/s6sy761.c
+@@ -319,11 +319,41 @@ static struct attribute *s6sy761_sysfs_attrs[] = {
+ };
+ ATTRIBUTE_GROUPS(s6sy761_sysfs);
+ 
+-static int s6sy761_power_on(struct s6sy761_data *sdata)
++static bool s6sy761_is_boot_complete(const u8 *buffer)
++{
++	u8 event = (buffer[0] >> 2) & 0xf;
++
++	return (event == S6SY761_EVENT_INFO ||
++		event == S6SY761_EVENT_VENDOR_INFO) &&
++	       buffer[1] == S6SY761_INFO_BOOT_COMPLETE;
++}
++
++static int s6sy761_check_boot_complete(struct s6sy761_data *sdata)
+ {
+ 	u8 buffer[S6SY761_EVENT_SIZE];
+-	u8 event;
+-	int ret;
++	int i, ret;
++
++	for (i = 0; i < S6SY761_EVENT_COUNT; i++) {
++		ret = i2c_smbus_read_i2c_block_data(sdata->client,
++						    S6SY761_READ_ONE_EVENT,
++						    S6SY761_EVENT_SIZE,
++						    buffer);
++		if (ret < 0)
++			return ret;
++
++		if (s6sy761_is_boot_complete(buffer))
++			return 0;
++
++		if (!buffer[0])
++			break;
++	}
++
++	return -EAGAIN;
++}
++
++static int s6sy761_power_on(struct s6sy761_data *sdata)
++{
++	int ret, tries;
+ 
+ 	ret = regulator_bulk_enable(ARRAY_SIZE(sdata->regulators),
+ 				    sdata->regulators);
+@@ -332,20 +362,35 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
+ 
+ 	msleep(140);
+ 
+-	/* double check whether the touch is functional */
+-	ret = i2c_smbus_read_i2c_block_data(sdata->client,
+-					    S6SY761_READ_ONE_EVENT,
+-					    S6SY761_EVENT_SIZE,
+-					    buffer);
+-	if (ret < 0)
+-		return ret;
+-
+-	event = (buffer[0] >> 2) & 0xf;
+-
+-	if ((event != S6SY761_EVENT_INFO &&
+-	     event != S6SY761_EVENT_VENDOR_INFO) ||
+-	    buffer[1] != S6SY761_INFO_BOOT_COMPLETE) {
+-		return -ENODEV;
++	/*
++	 * On cold boot the controller queues a BOOT_COMPLETE event right after
++	 * its rails come up. On a warm reboot (or when rails stayed enabled
++	 * across reboot), that event was already consumed so force a full
++	 * regulator power-cycle before giving up.
++	 */
++	ret = s6sy761_check_boot_complete(sdata);
++	if (ret) {
++		dev_info(&sdata->client->dev,
++			 "no boot complete event (%d), power-cycling touchscreen\n",
++			 ret);
++
++		regulator_bulk_disable(ARRAY_SIZE(sdata->regulators),
++				       sdata->regulators);
++		msleep(100);
++
++		ret = regulator_bulk_enable(ARRAY_SIZE(sdata->regulators),
++					    sdata->regulators);
++		if (ret)
++			return ret;
++
++		msleep(140);
++
++		for (tries = 0; tries < 10; tries++) {
++			ret = s6sy761_check_boot_complete(sdata);
++			if (!ret)
++				break;
++			msleep(20);
++		}
+ 	}
+ 
+ 	ret = i2c_smbus_read_byte_data(sdata->client, S6SY761_BOOT_STATUS);
+@@ -356,6 +401,11 @@ static int s6sy761_power_on(struct s6sy761_data *sdata)
+ 	if (ret != S6SY761_BS_APPLICATION)
+ 		return -ENODEV;
+ 
++	/* ensure normal mode and clear any stale queued events */
++	i2c_smbus_write_byte_data(sdata->client,
++				  S6SY761_APPLICATION_MODE, S6SY761_APP_NORMAL);
++	i2c_smbus_write_byte(sdata->client, S6SY761_CLEAR_EVENT_STACK);
++
+ 	/* enable touch functionality */
+ 	ret = i2c_smbus_write_word_data(sdata->client,
+ 					S6SY761_TOUCH_FUNCTION,
+@@ -503,6 +553,14 @@ static void s6sy761_remove(struct i2c_client *client)
+ 	pm_runtime_disable(&client->dev);
+ }
+ 
++static void s6sy761_shutdown(struct i2c_client *client)
++{
++	struct s6sy761_data *sdata = i2c_get_clientdata(client);
++
++	i2c_smbus_write_byte(client, S6SY761_SENSE_OFF);
++	s6sy761_power_off(sdata);
++}
++
+ static int s6sy761_runtime_suspend(struct device *dev)
+ {
+ 	struct s6sy761_data *sdata = dev_get_drvdata(dev);
+@@ -565,6 +623,7 @@ static struct i2c_driver s6sy761_driver = {
+ 	},
+ 	.probe = s6sy761_probe,
+ 	.remove = s6sy761_remove,
++	.shutdown = s6sy761_shutdown,
+ 	.id_table = s6sy761_id,
+ };
+ 

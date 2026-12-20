@@ -2,9 +2,13 @@
 
 将韩版 Galaxy S10（Exynos 9820，`beyond1lte`，8 GB RAM / 128 GB UFS）刷成**原生 Ubuntu 26.04.1 LTS（resolute）+ 主线 Linux 7.2.0-rc2 + Phosh 0.54 原生移动桌面**（非 Ubuntu Touch / 非容器），同时**完整保留安卓 `system`/`vendor`/`product`/`radio` 分区**方便后续直接提取三星固件与驱动研究 WiFi/4G。
 
-> **当前硬件实测状态（2026-12-07，主线内核 `7.2.0-rc2`）**：
-> - ✅ **已跑通**：1440×3040 屏幕显示（`simpledrm`）、Phosh 0.54 触屏移动桌面 + Stevia 虚拟键盘、`s6sy761` 触摸屏（冷启动后）、UFS 内部存储（`/` 110 GiB + `/boot` 562 MiB）、7.3 GiB 内存、USB NCM 网卡 + SSH（`172.16.42.1`）、USB ACM 串口（`/dev/cu.usbmodems10_linux3`）、震动马达、物理按键、慢充/电池信息
-> - ⏳ **后续研究项**（安卓 `vendor` 固件已完整保留在 `/dev/sda26`）：WiFi（`bcm4375`，需 Exynos 9820 主线 PCIe + `brcmfmac`）、蓝牙、4G 蜂窝/通话/短信（注：`SM-G973N` 硬件为 4G 机型不含 5G 基带）、摄像头、音频、Mali-G76 GPU 硬件加速（当前使用 `pixman` + `cairo` 软渲染）、suspend（已 mask 禁用）
+> **当前硬件实测状态（2026-12-20，主线内核 `7.2.0-rc2`）**：
+> - ✅ **已跑通**：
+>   - **显示与 GPU 3D 硬件加速**：1440×3040 屏幕显示（`simpledrm`）+ **Mali-G76 MC12 GPU 硬件加速（`panfrost 1.6.0` + Mesa 26.2.4，OpenGL 3.1 / OpenGL ES 3.1，100–702 MHz 12 档 `devfreq` 调频）** + Phosh 0.54 触屏移动桌面（`WLR_RENDERER=gles2`）+ Stevia 虚拟键盘
+>   - **Wi-Fi（2.4G / 5G）**：BCM4375（PCIe Gen2 x1，`exynos9820-pcie` + `phy-exynos9820-pcie` + `brcmfmac` + 韩版 SM-G973N 原厂固件 + `wpasupplicant`），`wlp1s0` 可正常扫描、连接与开机自动重连
+>   - **触摸屏（冷启动 + 热重启均稳定）**：`s6sy761`，已通过 [fix-s6sy761-warm-reboot.patch](patches/fix-s6sy761-warm-reboot.patch) 根治主线热重启失灵 bug
+>   - **存储与基础外设**：UFS 内部存储（`/` 110 GiB + `/boot` 562 MiB）、7.3 GiB 内存、USB NCM 网卡 + SSH（`172.16.42.1`）、USB ACM 串口（`/dev/cu.usbmodems10_linux3`）、震动马达、物理按键、慢充/电池信息
+> - ⏳ **后续研究项**（安卓 `vendor` / `radio` 固件已完整保留在 `/dev/sda26` / `/dev/sda16`）：蓝牙（BCM4375 UART HCI）、4G 蜂窝/通话/短信（Exynos 9820 集成三星闭源 Shannon CP + SIPC5 + ABOX 音频，主线尚无驱动）、摄像头、音频（ABOX + CS47L93）、suspend（已 mask 禁用）
 
 ---
 
@@ -167,16 +171,33 @@ bootcmd=mw.l 0x19030070 0x1281 1;
      mode = 1440x3040
      scale = 4
      ```
-  3. `/etc/systemd/system/phosh.service.d/s10.conf`（强制 CPU 软渲染适配 `simpledrm`）：
+3. `/etc/systemd/system/phosh.service.d/s10.conf`（已升级为 Mali-G76 Panfrost 硬件加速，通过 `/dev/dri/renderD128` 渲染并输出到 `simpledrm` `/dev/dri/card0`）：
      ```ini
      [Service]
-     Environment=WLR_RENDERER=pixman
+     Environment=WLR_RENDERER=gles2
+     Environment=WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128
      Environment=WLR_NO_HARDWARE_CURSORS=1
-     Environment=LIBGL_ALWAYS_SOFTWARE=1
-     Environment=GSK_RENDERER=cairo
      Environment=MOZ_ENABLE_WAYLAND=1
      ```
+     *(若需临时回退 CPU 软渲染，可还原 `/etc/systemd/system/phosh.service.d/s10.conf.sw-backup`，使用 `WLR_RENDERER=pixman` + `LIBGL_ALWAYS_SOFTWARE=1` + `GSK_RENDERER=cairo`。)*
   4. 启用开机自启：`systemctl set-default graphical.target && systemctl enable --now phosh.service`
+
+---
+
+### 突破 6：打通 Wi-Fi（BCM4375）、根治 `s6sy761` 热重启触摸失灵、开启 Mali-G76 GPU 硬件加速（Panfrost）
+
+2026-12-20 一次性打通了三大关键体验项：
+
+1. **Wi-Fi（BCM4375 over PCIe Gen2 x1）**：
+   - **U-Boot DT**：在 `exynos9820.dtsi` / `exynos9820-common.dtsi` / `exynos9820-pinctrl.dtsi` 加入 `pcie0`、`pcie0_phy`、`wlanen_regulator`（`gpg0-5`）与 `pcie0_clkreq`（`gpf2-0`），同时保留 `&usbdrd_dwc3` 的 `dr_mode = "peripheral"`。
+   - **关键踩坑（`ap2apm_mailbox` 兼容性回归）**：同步上游 U-Boot DT 时 `ap2apm_mailbox` 的 `compatible` 被改成 `"samsung,exynos9820-mbox", "samsung,exynos850-mbox"`，但 `7.2.0-rc2`（commit `3030da6`）的 `drivers/mailbox/exynos-mailbox.c` 只匹配 `"google,gs101-mbox"`！导致 `acpm_ipc` → `s2mps19-pmic` → 触摸供电 `ldo19m`/`ldo27m` 全挂（触摸彻底失灵）。在 `exynos9820.dtsi` 补回 `"google,gs101-mbox"` 后立即恢复。
+   - **内核与固件**：原生编译启用 `CONFIG_PCIE_EXYNOS9820=y`、`CONFIG_PHY_EXYNOS9820_PCIE=y`、`CONFIG_PCI_PWRCTRL_GENERIC=y`、`CONFIG_BRCMFMAC=m`、`CONFIG_BRCMFMAC_PCIE=y`；从 `/dev/sda26` 提取韩版 `SM-G973N` 的 `brcmfmac4375-pcie.{bin,txt,clm_blob}` 放入 `/lib/firmware/brcm/`；安装 `wpasupplicant wireless-regdb iw rfkill` 后 `wlp1s0` 立即支持 2.4G/5G 扫描与连接（`1170 Mbit/s`），并可直接通过局域网 Wi-Fi SSH 登录手机。
+2. **根治主线 `s6sy761` 触摸屏热重启失灵 bug（[patches/fix-s6sy761-warm-reboot.patch](patches/fix-s6sy761-warm-reboot.patch)）**：
+   - **根因**：主线 `drivers/input/touchscreen/s6sy761.c` 缺少 `.shutdown` 回调，热重启时 `s2mps19-pmic` 的 `ldo19m`/`ldo27m` 供电不断电；新内核启动时 `s6sy761_power_on()` 仅执行 `regulator_bulk_enable()` 并硬等 `S6SY761_INFO_BOOT_COMPLETE` 事件，未断电的芯片不会重发该事件，导致驱动直接返回 `-ENODEV`。
+   - **修复**：新增 `s6sy761_shutdown()` 在重启/关机前关闭感应并断电；同时在 `s6sy761_power_on()` 未收到 `BOOT_COMPLETE` 时主动执行 `regulator_bulk_disable()` → 延时 100ms → `regulator_bulk_enable()` 硬断电复位并轮询等待启动完成，随后切回 Normal 模式并清事件栈。连续多次热重启实测 100% 正常响应。
+3. **开启 Mali-G76 MC12 GPU 3D 硬件加速（Panfrost）**：
+   - **内核**：启用 `CONFIG_DRM_PANFROST=m`（自动选入 `DRM_SCHED=m`、`IOMMU_IO_PGTABLE_LPAE=y`）与 `CONFIG_DEVFREQ_THERMAL=y`，写入 `/etc/modules-load.d/panfrost.conf` 实现开机自动加载。
+   - **实测结果**：`panfrost 1.6.0` 成功驱动 `mali-g76`（12 核，`shader_present=0x770077`），生成 `/dev/dri/renderD128` 与 `100–702 MHz` 12 档 `devfreq`；`eglinfo -B` 报告 **`Mali-G76 MC12 (Panfrost)` / OpenGL 3.1 / OpenGL ES 3.1（Mesa 26.2.4）**；`phoc` 通过 `/dev/dri/renderD128` 硬件合成并输出到 `simpledrm`。
 
 ---
 
@@ -282,5 +303,6 @@ build/
 | 主线内核 `Failed to execute /init (error -2)` 循环重启 | initramfs cpio 漏打 `bin` 目录项 | 用 `find . -mindepth 1` 完整打目录并建 `bin/sh -> busybox`，shebang 用 `#!/bin/sh` |
 | 进 Ubuntu 后 Mac 识别不到 USB 网卡/串口 | DTS 缺 `dr_mode = "peripheral"`；或脚本缺 `+x` / `bmAttributes` 路径错 / 需热拔插 | 补全 DTS `dr_mode`、修正 `usb-gadget-setup.sh` 权限与路径；开机后热拔插一次 USB 线 |
 | `ssh.service` 启动失败 | 离线装 `openssh-server` 未生成 `/etc/ssh/sshd_config` 与 `/run/sshd` | 手动写入 `/etc/ssh/sshd_config` 并 `mkdir -p /run/sshd` |
-| 触摸屏无响应 | 主线 `s6sy761` 软重启后已知问题 | 长按电源键强制**冷启动**一次即可恢复 |
-| Phosh 桌面元素过小或黑屏卡顿 | 1440×3040 高分屏默认 scale=1 + `simpledrm` 无硬件 GL | `phoc.ini` 设 `scale = 4`，`s10.conf` 设 `WLR_RENDERER=pixman` + `GSK_RENDERER=cairo` |
+| 触摸屏无响应（热重启或改 DT 后） | ① U-Boot `ap2apm_mailbox` 缺 `"google,gs101-mbox"` 导致 PMIC `ldo19m`/`ldo27m` 未起；② 主线 `s6sy761` 无 `.shutdown` 且未断电复位 | ① `exynos9820.dtsi` 保留 `"google,gs101-mbox"`；② 内核打入 [fix-s6sy761-warm-reboot.patch](patches/fix-s6sy761-warm-reboot.patch) 后热重启已彻底根治 |
+| Wi-Fi `wlp1s0` 在 NetworkManager 显示 `unavailable` | 最小化 Ubuntu rootfs 未安装 `wpasupplicant` | `apt-get install -y wpasupplicant wireless-regdb iw rfkill` 并重启 `NetworkManager` |
+| Phosh 桌面元素过小或黑屏卡顿 | 1440×3040 高分屏默认 scale=1；或未开 Panfrost GPU 加速 | `phoc.ini` 设 `scale = 4`；内核启用 `CONFIG_DRM_PANFROST=m`，`s10.conf` 设 `WLR_RENDERER=gles2` + `WLR_RENDER_DRM_DEVICE=/dev/dri/renderD128` |
