@@ -1,6 +1,8 @@
 # S10 4G modem 修复记录（2026-12-20）
 
-## 状态总结：LTE 注册/信号/SIM 已实测通过 ✅，数据通道（MM 补丁重编）进行中
+## 状态总结：✅ 全链路完成并实测通过（含重启持久化）
+
+**实测数据**：LTE 注册（联通 46001，`+CEREG: 0,1` home）、SIM READY、信号 87%、rmnet0 数据（ping 0% 丢包 avg ~200ms、HTTP 204、HTTPS 200、DNS 正常）、**二次重启持久化：exynos-modem.service 自启 → cpboot 自动引导 CP → MM 自动识别 → NM 自动拨号，全程零干预**。
 
 参考实现：[pulpoff/linux-beyond0lte](https://github.com/pulpoff/linux-beyond0lte)（S10e，同为 Exynos 9820，上游实测 LTE 注册、通话带音频、短信、rmnet0 数据 ~47/34 Mbit/s）+ [XDA 帖](https://xdaforums.com/t/linux-kernel-7-2-13-for-s10e-beyond0lte.4807070)。
 
